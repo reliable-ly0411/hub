@@ -4,6 +4,7 @@
 
 | 工具 | 用途 | 平台 | 下载 |
 | --- | --- | --- | --- |
+| **NodeScope** | v2rayN 节点与当前网络连通性预检 | Windows、Linux、macOS | [beta.2 预发布](https://github.com/reliable-ly0411/hub/releases/tag/nodescope-v2.0.0-beta.2) · [beta.1](https://github.com/reliable-ly0411/hub/releases/tag/nodescope-v2.0.0-beta.1) · [Agent 安装指南](nodescope/AGENT-SETUP.md) |
 | **Eleven**（CyanogenMod 独立移植版） | 本地音乐播放和音频频谱 | Android 9 / 11 模拟器已验证 | [推荐下载](Eleven-CM12.1-Standalone-Android9-11-tested.zip) · [安装与旧版](#eleven) |
 
 ## 下载与版本

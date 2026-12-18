@@ -8,7 +8,7 @@
 
 ## 安装与识别
 
-1. 识别系统和 CPU（Windows: `$env:PROCESSOR_ARCHITECTURE`；Linux/macOS: `uname -m`）。从 [私有预发布](https://github.com/reliable-ly0411/file-exchange/releases/tag/nodescope-v2.0.0-beta.2) 只下载对应的系统包和 `SHA256SUMS.txt`。使用已有授权，不索要或记录令牌。Windows 用 `Get-FileHash -Algorithm SHA256`；Linux 用 `sha256sum`；macOS 用 `shasum -a 256`。校验不一致则停止。
+1. 识别系统和 CPU（Windows: `$env:PROCESSOR_ARCHITECTURE`；Linux/macOS: `uname -m`）。从 [私有预发布](https://github.com/reliable-ly0411/hub/releases/tag/nodescope-v2.0.0-beta.2) 只下载对应的系统包和 `SHA256SUMS.txt`。使用已有授权，不索要或记录令牌。Windows 用 `Get-FileHash -Algorithm SHA256`；Linux 用 `sha256sum`；macOS 用 `shasum -a 256`。校验不一致则停止。
 2. 解压到当前用户可写的独立版本目录，不覆盖旧版；保留 `native/`。Windows 启动 `NodeScope.exe`。Linux/macOS 在桌面会话中运行 `sh NodeScope.command`，要求 CPython 3.11+、Tk 8.6、SSL 和 SQLite；不绕过 OS 安全提示。Linux 可建用户级桌面入口，启动路径指向新版本；不要修改系统代理或设置开机启动。
 3. 确认原版 v2rayN 已运行且使用 Xray。NodeScope 默认自动定位；找不到时，在界面点「目录」选择包含 `guiConfigs`、`bin`、`binConfigs` 的现有目录。Linux/macOS 启动器可设置 `V2RAYN_HOME`（数据目录）和 `V2RAYN_BIN`（原版程序目录或 macOS 的应用包）。路径用引号包住，不写机器通用的全局变量。v2rayN 联动要求 7.25.6，版本不符不改原版、不启动联动。
 

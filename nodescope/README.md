@@ -1,6 +1,6 @@
 # NodeScope 2.0.0-beta.2
 
-[下载预发布版](https://github.com/reliable-ly0411/file-exchange/releases/tag/nodescope-v2.0.0-beta.2) · [使用说明](使用说明.md) · [构建与测试](BUILD.md) · [Agent 安装配置](AGENT-SETUP.md) · [历史 beta.1 校验值](SHA256SUMS.txt) · [来源与构建环境](source-manifest.json)
+[下载预发布版](https://github.com/reliable-ly0411/hub/releases/tag/nodescope-v2.0.0-beta.2) · [使用说明](使用说明.md) · [构建与测试](BUILD.md) · [Agent 安装配置](AGENT-SETUP.md) · [历史 beta.1 校验值](SHA256SUMS.txt) · [来源与构建环境](source-manifest.json)
 
 NodeScope 配合 v2rayN 7.25.6 使用。它按节点检查 Gemini、ChatGPT 和 GitHub 的匿名响应，显示地区线索、HTTP、连接错误及分项证据。通过预检不能确认登录、订阅、额度或真实对话可用。浏览器复核使用独立的临时目录。
 
@@ -20,7 +20,7 @@ NodeScope 配合 v2rayN 7.25.6 使用。它按节点检查 Gemini、ChatGPT 和 
 
 ## 仓库与源码包
 
-本目录维护跨平台检测器、测试、使用文档、许可证和针对固定上游的 [补丁](v2rayN.patch)。打包产物放在预发布附件中。完整的独立源码包是 `NodeScope-2.0.0-beta.2-source.zip`，包含已应用补丁的上游工程和 GlobalHotKeys。GitHub 自动提供的源码压缩包覆盖整个资料仓库。
+本目录维护跨平台检测器、测试、使用文档、许可证和针对固定上游的 [补丁](v2rayN.patch)。打包产物放在预发布附件中。完整的独立源码包是 `NodeScope-2.0.0-beta.2-source.zip`，包含已应用补丁的上游工程和 GlobalHotKeys。发布页的独立源码附件包含完整联动工程。GitHub 自动生成的源码包以标签内容为准，并不包含该附件里的完整联动工程。
 
 在独立源码包内可直接按 README.md 构建。若从本仓库还原，请在本目录以外新建空目录，将本目录内容复制进去，保留源文件换行。将以下两个提交对应的源码放入该副本，再从副本根目录执行 `git apply --check v2rayN.patch` 和 `git apply v2rayN.patch`，随后按 BUILD.md 构建。
 
