@@ -1,0 +1,6 @@
+809142ca43c35010e9c257944ccf4ceb804ce459d1c92912608fda92b028b66f  NodeScope-2.0.0-beta.1-Linux-arm64.tar.gz
+e0e223263273b12ffc50ad4acaff20017bdcbc0c8fb5bf1a8bcdfba9f3ee1b7e  NodeScope-2.0.0-beta.1-Linux-x64.tar.gz
+88a18652157086e673f1ad48fb47bf0acad4a8d2982ca6f97e8a91c5a7b3f9e7  NodeScope-2.0.0-beta.1-macOS-arm64.tar.gz
+81a015a1768271b03bb58331702e51adb6198f021cde8694212852b47c07baf4  NodeScope-2.0.0-beta.1-macOS-x64.tar.gz
+c66906965a716edcb20bc6ae864530c9cee2882a2215ac7d9ea4efecefee9dc7  NodeScope-2.0.0-beta.1-source.zip
+8b780b6dd1c00671956b4bac46c4ac488a9eccfaa8c75afc81eb66ba9df8f8c9  NodeScope-2.0.0-beta.1-Windows-x64.zip

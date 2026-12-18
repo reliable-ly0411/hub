@@ -1,0 +1,317 @@
+diff --git a/compile/ServiceLib/Common/Utils.cs b/compile/ServiceLib/Common/Utils.cs
+--- a/compile/ServiceLib/Common/Utils.cs
++++ b/compile/ServiceLib/Common/Utils.cs
+@@ -1176,6 +1176,8 @@
+ 
+     public static string StartupPath()
+     {
++        // NodeScope 2026-12-17. Use the explicitly paired installation, never the helper directory.
++        if (NodeScopeLink.DataRoot is { } root) return root;
+         if (Environment.GetEnvironmentVariable(Global.LocalAppData) == "1")
+         {
+             return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "v2rayN");
+diff --git a/compile/ServiceLib/Manager/AppManager.cs b/compile/ServiceLib/Manager/AppManager.cs
+--- a/compile/ServiceLib/Manager/AppManager.cs
++++ b/compile/ServiceLib/Manager/AppManager.cs
+@@ -154,6 +154,12 @@
+ 
+     public async Task RebootAsAdmin()
+     {
++        // NodeScope 2026-12-17. A system restart would not carry the private pairing session.
++        if (NodeScopeLink.DataRoot != null)
++        {
++            NoticeManager.Instance.Enqueue("请正常退出联动版，以管理员身份运行 NodeScope 后重新启动联动版。");
++            return;
++        }
+         ProcUtils.RebootAsAdmin();
+         await AppManager.Instance.AppExitAsync(true);
+     }
+diff --git a/compile/ServiceLib/Manager/CoreManager.cs b/compile/ServiceLib/Manager/CoreManager.cs
+--- a/compile/ServiceLib/Manager/CoreManager.cs
++++ b/compile/ServiceLib/Manager/CoreManager.cs
+@@ -14,6 +14,9 @@
+ 
+     private ProcessService? _processService;
+     private ProcessService? _processPreService;
++    // NodeScope 2026-12-17. Verify the app's own replacement processes following a manual switch.
++    internal int ScopePid => _processService is { HasExited: false } ? _processService.Id : 0;
++    internal bool ScopePreRunning => _processPreService is { HasExited: false };
+     private bool _linuxSudo = false;
+     private Func<bool, string, Task>? _updateFunc;
+     private const string _tag = "CoreHandler";
+@@ -24,7 +27,7 @@
+         _updateFunc = updateFunc;
+ 
+         //Copy the bin folder to the storage location (for init)
+-        if (Environment.GetEnvironmentVariable(Global.LocalAppData) == "1")
++        if (NodeScopeLink.DataRoot == null && Environment.GetEnvironmentVariable(Global.LocalAppData) == "1")
+         {
+             var fromPath = Utils.GetBaseDirectory("bin");
+             var toPath = Utils.GetBinPath("");
+diff --git a/compile/ServiceLib/ViewModels/MainWindowViewModel.cs b/compile/ServiceLib/ViewModels/MainWindowViewModel.cs
+--- a/compile/ServiceLib/ViewModels/MainWindowViewModel.cs
++++ b/compile/ServiceLib/ViewModels/MainWindowViewModel.cs
+@@ -345,6 +345,16 @@
+         await RefreshServersDispatcherAsync();
+ 
+         await Reload();
++        // NodeScope 2026-12-17. Start only after the normal client has finished initialization.
++        NodeScopeLink.Start(_config, () => _reloadSemaphore.CurrentCount == 1, async pre =>
++        {
++            int oldPid = CoreManager.Instance.ScopePid;
++            await RefreshServersDispatcherAsync();
++            await Reload();
++            await Task.Delay(250);
++            int currentPid = CoreManager.Instance.ScopePid;
++            return currentPid > 0 && currentPid != oldPid && (!pre || CoreManager.Instance.ScopePreRunning);
++        });
+     }
+ 
+     #endregion Init
+diff --git a/compile/v2rayN.Desktop/Program.cs b/compile/v2rayN.Desktop/Program.cs
+--- a/compile/v2rayN.Desktop/Program.cs
++++ b/compile/v2rayN.Desktop/Program.cs
+@@ -25,6 +25,8 @@
+ 
+     private static bool OnStartup(string[]? Args)
+     {
++        // NodeScope 2026-12-17. Pair before any configuration is opened.
++        if (!ServiceLib.Manager.NodeScopeLink.Pair()) return false;
+         if (Utils.IsWindows())
+         {
+             var exePathKey = Utils.GetMd5(Utils.GetExePath());
+diff --git a/compile/v2rayN.Desktop/Views/MainWindow.axaml.cs b/compile/v2rayN.Desktop/Views/MainWindow.axaml.cs
+--- a/compile/v2rayN.Desktop/Views/MainWindow.axaml.cs
++++ b/compile/v2rayN.Desktop/Views/MainWindow.axaml.cs
+@@ -146,7 +146,8 @@
+         }
+         else
+         {
+-            Title = $"{Utils.GetVersion()}";
++            // NodeScope 2026-12-17. Show the paired build explicitly.
++            Title = $"{Utils.GetVersion()} - NodeScope 联动版";
+             menuAddServerViaScan.IsVisible = false;
+         }
+ 
+diff --git a/compile/v2rayN/App.xaml.cs b/compile/v2rayN/App.xaml.cs
+--- a/compile/v2rayN/App.xaml.cs
++++ b/compile/v2rayN/App.xaml.cs
+@@ -23,13 +23,14 @@
+     /// <param name="e"></param>
+     protected override void OnStartup(StartupEventArgs e)
+     {
+-        var exePathKey = Utils.GetMd5(Utils.GetExePath());
++        // NodeScope 2026-12-17. A separately launched copy must never open the stock profile.
++        if (!ServiceLib.Manager.NodeScopeLink.Pair()) { Environment.Exit(2); return; }
++        var exePathKey = Utils.GetMd5(Path.Combine(Utils.StartupPath(), "v2rayN.exe"));
+ 
+         var rebootas = e.Args.Any(t => t == Global.RebootAs);
+         ProgramStarted = new EventWaitHandle(false, EventResetMode.AutoReset, exePathKey, out var bCreatedNew);
+         if (!rebootas && !bCreatedNew)
+         {
+-            ProgramStarted.Set();
+             Environment.Exit(0);
+             return;
+         }
+diff --git a/compile/v2rayN/Views/MainWindow.xaml.cs b/compile/v2rayN/Views/MainWindow.xaml.cs
+--- a/compile/v2rayN/Views/MainWindow.xaml.cs
++++ b/compile/v2rayN/Views/MainWindow.xaml.cs
+@@ -143,7 +143,8 @@
+              .DisposeWith(disposables);
+         });
+ 
+-        Title = $"{Utils.GetVersion()} - {(Utils.IsAdministrator() ? ResUI.RunAsAdmin : ResUI.NotRunAsAdmin)}";
++        // NodeScope 2026-12-17. Distinguish this build from the unmodified client.
++        Title = $"{Utils.GetVersion()} - NodeScope 联动版 - {(Utils.IsAdministrator() ? ResUI.RunAsAdmin : ResUI.NotRunAsAdmin)}";
+         if (_config.UiItem.AutoHideStartup)
+         {
+             WindowState = WindowState.Minimized;
+diff --git a/compile/ServiceLib/Manager/NodeScopeLink.cs b/compile/ServiceLib/Manager/NodeScopeLink.cs
+new file mode 100644
+--- /dev/null
++++ b/compile/ServiceLib/Manager/NodeScopeLink.cs
+@@ -0,0 +1,184 @@
++// NodeScope integration for v2rayN 7.25.6, 2026-12-17. GPL-3.0.
++// Local per-launch IPC. No remote addresses, arbitrary configuration or commands.
++using System.IO.Pipes;
++
++namespace ServiceLib.Manager;
++
++public static class NodeScopeLink
++{
++    public static string? DataRoot { get; private set; }
++    private static string? session;
++    private static int started;
++    public record Request(string op, string expected, string[] ids, string mode);
++    public record Reply(bool ok, string active, string previous, string message, int pid);
++
++    public static bool Pair()
++    {
++        var root = Environment.GetEnvironmentVariable("NODESCOPE_DATA");
++        var key = Environment.GetEnvironmentVariable("NODESCOPE_LINK");
++        Environment.SetEnvironmentVariable("NODESCOPE_LINK", null);
++        Environment.SetEnvironmentVariable("NODESCOPE_DATA", null);
++        if (string.IsNullOrEmpty(root) || !Path.IsPathFullyQualified(root)
++            || key == null || !Regex.IsMatch(key, @"\A[a-f0-9]{32}\z")
++            || !File.Exists(Path.Combine(root, "guiConfigs", "guiNDB.db"))
++            || !File.Exists(Path.Combine(root, "guiConfigs", "guiNConfig.json"))
++            || !Directory.Exists(Path.Combine(root, "bin"))) return false;
++        // The stock status bar clears EnableTun if started without the necessary permissions.
++        try
++        {
++            var data = File.ReadAllText(Path.Combine(root, "guiConfigs", "guiNConfig.json"));
++            using var config = JsonDocument.Parse(data, new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip });
++            if (config.RootElement.TryGetProperty("TunModeItem", out var tun) && tun.ValueKind == JsonValueKind.Object
++                && tun.TryGetProperty("EnableTun", out var enabled) && enabled.ValueKind == JsonValueKind.True
++                && (!OperatingSystem.IsWindows() || !Utils.IsAdministrator())) return false;
++        }
++        catch { return false; }
++        session = key;
++        DataRoot = Path.GetFullPath(root);
++        return true;
++    }
++
++    public static void Start(Config config, Func<bool> idle, Func<bool,Task<bool>> reload)
++    {
++        if (session == null || Interlocked.Exchange(ref started, 1) != 0) return;
++        _ = Task.Run(() => Listen(session, request =>
++        {
++            var completion = new TaskCompletionSource<Reply>(TaskCreationOptions.RunContinuationsAsynchronously);
++            var queued = Stopwatch.StartNew();
++            RxSchedulers.MainThreadScheduler.Schedule(async () =>
++            {
++                try
++                {
++                    if (queued.Elapsed.TotalSeconds > 4) throw new TimeoutException();
++                    completion.TrySetResult(await Execute(config, request, idle, reload));
++                }
++                catch { completion.TrySetResult(Fail(config, "联动操作未完成，请核对活动节点。")); }
++            });
++            return completion.Task;
++        }, CancellationToken.None));
++    }
++
++    public static async Task Listen(string token, Func<Request, Task<Reply>> apply, CancellationToken stop)
++    {
++        if (!Regex.IsMatch(token, @"\A[a-f0-9]{32}\z")) return;
++        string name = OperatingSystem.IsWindows() ? "NodeScope-" + token : "/tmp/ns-" + token;
++        while (!stop.IsCancellationRequested)
++        {
++            try
++            {
++                using var pipe = new NamedPipeServerStream(name, PipeDirection.InOut, 1,
++                    PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
++                await pipe.WaitForConnectionAsync(stop);
++                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop);
++                timeout.CancelAfter(TimeSpan.FromSeconds(3));
++                byte[] bytes = new byte[65536];
++                int length = 0;
++                while (length < bytes.Length)
++                {
++                    int n = await pipe.ReadAsync(bytes.AsMemory(length), timeout.Token);
++                    if (n == 0) break;
++                    length += n;
++                    if (bytes[length-1] != 10) continue;
++                    var request = JsonSerializer.Deserialize<Request>(bytes.AsSpan(0, length));
++                    if (request == null) break;
++                    var reply = await apply(request);
++                    using var write = new CancellationTokenSource(TimeSpan.FromSeconds(3));
++                    await pipe.WriteAsync(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(reply) + "\n"), write.Token);
++                    await pipe.FlushAsync(write.Token);
++                    if (OperatingSystem.IsWindows()) pipe.WaitForPipeDrain();
++                    break;
++                }
++            }
++            catch (OperationCanceledException) when (stop.IsCancellationRequested) { return; }
++            catch { await Task.Delay(150); }
++        }
++    }
++
++    static Reply Fail(Config config, string message) =>
++        new(false, config.IndexId ?? "", "", message, Environment.ProcessId);
++
++    static bool Leaf(ProfileItem node) => node.ConfigType is EConfigType.VMess or
++        EConfigType.Shadowsocks or EConfigType.VLESS or EConfigType.Trojan or EConfigType.Hysteria2;
++
++    static async Task<(ProfileItem, bool)> Policy(string[] ids, EMultipleLoad mode)
++    {
++        var children = Utils.List2String(ids.ToList());
++        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(children)))[..8];
++        string name = $"NodeScope {mode} · {ids.Length} · {hash}";
++        var previous = (await AppManager.Instance.ProfileItems(""))?.FirstOrDefault(p =>
++            p.ConfigType == EConfigType.PolicyGroup && p.CoreType == ECoreType.Xray &&
++            !p.IsSub && string.IsNullOrEmpty(p.Subid) && p.Remarks == name &&
++            p.GetProtocolExtra() is { } x && x.ChildItems == children &&
++            x.MultipleLoad == mode && string.IsNullOrEmpty(x.SubChildItems) && string.IsNullOrEmpty(x.Filter));
++        if (previous != null) return (previous, false);
++        var group = new ProfileItem
++        {
++            IndexId = Utils.GetGuid(false), CoreType = ECoreType.Xray,
++            ConfigType = EConfigType.PolicyGroup, Remarks = name, IsSub = false, Subid = ""
++        };
++        group.SetProtocolExtra(new ProtocolExtraItem
++        {
++            GroupType = group.ConfigType.ToString(), MultipleLoad = mode, ChildItems = children
++        });
++        return (group, true);
++    }
++
++    public static async Task<Reply> Execute(Config config, Request query, Func<bool> idle, Func<bool, Task<bool>> reload)
++    {
++        var previous = config.IndexId ?? "";
++        if (query.op == "ping") return new(true, previous, "", "联动版已连接", Environment.ProcessId);
++        if (query.op is not ("activate" or "balance") || query.ids is not { Length: > 0 and <= 1000 } ids ||
++            ids.Any(id => string.IsNullOrWhiteSpace(id) || id.Length > 128 || id.Contains(',')) ||
++            ids.Distinct().Count() != ids.Length || !idle()) return Fail(config, "请求无效或核心正在重载。");
++        if (string.IsNullOrEmpty(previous) || previous != query.expected ||
++            await AppManager.Instance.GetProfileItem(previous) == null)
++            return Fail(config, "原活动节点已变化，请重新读取。");
++        var items = await AppManager.Instance.GetProfileItemsOrderedByIndexIds(ids);
++        if (items.Count != ids.Length) return Fail(config, "选定节点已变更，请重新读取。");
++        ProfileItem target;
++        bool create = false;
++        if (query.op == "activate")
++        {
++            if (items.Count != 1 || (!Leaf(items[0]) && items[0].ConfigType != EConfigType.PolicyGroup))
++                return Fail(config, "不支持此节点类型。");
++            target = items[0];
++        }
++        else
++        {
++            if (items.Count < 2 || items.Any(x => !Leaf(x)) ||
++                query.mode is not ("RoundRobin" or "Random" or "LeastPing"))
++                return Fail(config, "请选至少两个普通节点及可用策略。");
++            (target, create) = await Policy(ids, Enum.Parse<EMultipleLoad>(query.mode));
++        }
++        if (target.IndexId == previous) return new(true, previous, "", "该节点或策略组已是活动项。", Environment.ProcessId);
++        var plan = await CoreConfigContextBuilder.BuildAll(config, target);
++        if (!plan.Success || (await CoreConfigHandler.GenerateClientConfig(plan.MainResult.Context, null)).Success != true ||
++            (plan.PreSocksResult != null && (await CoreConfigHandler.GenerateClientConfig(plan.PreSocksResult.Context, null)).Success != true))
++            return Fail(config, "v2rayN 核心配置预检失败，未切换。");
++        if (config.IndexId != previous || !idle()) return Fail(config, "状态已变化，未切换。");
++        if (create && (await ConfigHandler.AddServerCommon(config, target, true) != 0 ||
++            await AppManager.Instance.GetProfileItem(target.IndexId) == null))
++            return Fail(config, "策略组未能保存，未切换。");
++        if (config.IndexId != previous || !idle()) return Fail(config, "状态已变化，未切换。");
++        config.IndexId = target.IndexId;
++        try
++        {
++            if (await ConfigHandler.SaveConfig(config) == 0 && config.IndexId == target.IndexId &&
++                await reload(plan.PreSocksResult != null) && config.IndexId == target.IndexId)
++                return new(true, target.IndexId, previous, create ? "已新建并启用策略组。" :
++                    query.op == "balance" ? "已启用已有策略组。" : "已切换活动节点。", Environment.ProcessId);
++        }
++        catch { }
++        if (config.IndexId != target.IndexId) return Fail(config, "活动项已在别处更改，请检查 v2rayN。");
++        config.IndexId = previous;
++        try
++        {
++            var old = await AppManager.Instance.GetProfileItem(previous);
++            if (old != null && await ConfigHandler.SaveConfig(config) == 0 &&
++                await reload((await CoreConfigContextBuilder.BuildAll(config, old)).PreSocksResult != null)
++                && config.IndexId == previous) return Fail(config, "核心重载失败，已恢复原活动节点。");
++        }
++        catch { }
++        return Fail(config, "切换未获确认，请立即检查 v2rayN 活动节点和 TUN。");
++    }
++}
