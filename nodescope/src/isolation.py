@@ -123,14 +123,14 @@ def _read_state(root):
     bindings = frozenset((addr, p, pid) for addr, p, pid in _listeners(cores)
                          if p in ports and pid in cores)
     if not app or not cores or {p for _, p, _ in bindings} != ports:
-        raise ProtectionError("无法确认正在运行的 v2rayN 与主 Xray 端口，请检查安装目录和当前连接。")
+        raise ProtectionError("无法确认正在运行的 v2rayN 与主 Xray 端口，请检查安装目录和当前连接。\n如果已开启 TUN，请关闭 TUN 后再进行测试。")
     pre_file = root / "binConfigs/configPre.json"
     adapters = host.adapters()
     active_tuns = {n: a for n, a in adapters.items()
                    if "sing-tun" in (a[2] or "").lower() or "singbox_tun" in n.lower()}
     active_config = bool(gui.get("TunModeItem", {}).get("EnableTun"))
     if not WINDOWS and (active_config or active_tuns):
-        raise ProtectionError("无法确认 Linux/macOS 活动隧道的独立路由，已停止检测。")
+        raise ProtectionError("无法确认 Linux/macOS 活动隧道的独立路由，已停止检测。\n请关闭 TUN 后再进行测试。")
     tun = None
     if active_config:
         pre = field(pre_file)
@@ -141,7 +141,7 @@ def _read_state(root):
         if not procs or len(tuns) != 1 or set(active_tuns) - names:
             raise ProtectionError("TUN 状态不一致，出于保护已暂停。请等现有连接稳定后再试。")
         if not direct_rule(pre, exe):
-            raise ProtectionError("无法确认 TUN 对当前 Xray 路径的独立路由，未进行检测。")
+            raise ProtectionError("无法确认 TUN 对当前 Xray 路径的独立路由，未进行检测。\n请关闭 TUN 后再进行测试。")
         tun = (procs, tuple(tuns.items()), hashlib.sha256(pre_file.read_bytes()).digest())
     elif active_tuns:
         raise ProtectionError("发现其他活动的 sing-box TUN，无法确认流量路径。")
