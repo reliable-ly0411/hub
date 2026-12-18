@@ -1,4 +1,4 @@
-# NodeScope 2.0.0-beta.1 源码和复现说明
+# NodeScope 2.0.0-beta.2 源码和复现说明
 
 本项目按 GPL-3.0 交付，许可文本见 LICENSE。检测前端、桥接和测试为本次新增。compile 目录来自 [2dust/v2rayN](https://github.com/2dust/v2rayN/tree/1883178b5f1e222b6c6db2782e7a3d989b7cc18f/v2rayN)，已包含 GlobalHotKeys 子模块 162d401dfe0140b41d1fa349b9aadb4060e739b1。修改日期为 2026-12-17。保留了上游程序本身的设置和界面。
 
@@ -43,3 +43,7 @@ py -3.12 test_pipe_host.py
 ```
 
 最后一项通过 DOTNET_ROOT 查找 dotnet，未设置时使用系统 PATH。Windows 版程序支持 `--self-test --local-check`，需原版已在运行。它只检查窗口、只读解析和临时 blackhole 出站，不实际切换节点。Linux 和 macOS 构建只核对了文件格式、目标架构和打包内容，未做当地桌面的完整联动实验。
+
+## beta.2 增量打包
+
+本次没有修改原生联动补丁或其上游。四个 Linux/macOS 包更新 Python 前端并保留已校验的 beta.1 同平台原生联动与 psutil 组件；Windows 前端单独使用 PyInstaller 生成。正式校验值以对应预发布附件为准。

@@ -1,7 +1,7 @@
 {
   "project": "NodeScope",
-  "version": "2.0.0-beta.1",
-  "tag": "nodescope-v2.0.0-beta.1",
+  "version": "2.0.0-beta.2",
+  "tag": "nodescope-v2.0.0-beta.2",
   "license": "GPL-3.0",
   "source": [
     {
@@ -51,7 +51,8 @@
     "build_instructions": "BUILD.md",
     "patch": "v2rayN.patch",
     "patch_sha256": "6ee95e54ff7a3af2b9e0210324026bb6c378cbb050236c8c4b47f85e281796e6",
-    "native_files_verified": 440
+    "native_files_verified": 440,
+    "native_assets_reused_from": "nodescope-v2.0.0-beta.1"
   },
   "archive": {
     "excluded": [
@@ -63,11 +64,10 @@
       "logs",
       "temporary build directories"
     ],
-    "standalone_source": "NodeScope-2.0.0-beta.1-source.zip",
-    "digest_file": "SHA256SUMS.txt",
-    "digest_file_sha256": "6ce999d05eb395b4759803a266ea61b90a66c745c52caaa4cb2e3db717734de4"
+    "standalone_source": "NodeScope-2.0.0-beta.2-source.zip",
+    "digest_file": "SHA256SUMS.txt"
   },
-  "tests": {
+  "beta1_validation": {
     "python": 57,
     "native_assertions": 23,
     "windows_packaged_local_check": true,
