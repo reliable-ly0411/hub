@@ -1,10 +1,20 @@
 """Cross-platform NodeScope desktop. All controller calls run on Tk's event thread."""
+import json
 import tkinter as tk
 from collections import Counter
 from tkinter import ttk, filedialog, messagebox, font
 from functools import lru_cache
+from queue import SimpleQueue, Empty
+from threading import Thread
+
+from current_network import current_network, NetworkCheckError, summary as network_summary
+from tempfile import NamedTemporaryFile
+from pathlib import Path
 
 SITES = ("Gemini", "ChatGPT", "GitHub")
+COLUMN_MIN = {"protocol": 62, "name": 86, "server": 102, "port": 55,
+              "group": 82, "delay": 66, "score": 48, **dict.fromkeys(SITES, 111)}
+COLUMN_MAX = 1400
 INK, SOFT, EDGE, WHITE = "#142c45", "#526980", "#dce5ee", "#ffffff"
 BLUE, PALE, BACK = "#1163cf", "#e9f2ff", "#f3f6fa"
 GOOD, WARN, BAD = "#00755e", "#995200", "#b72e47"
@@ -72,8 +82,14 @@ class Desktop:
         self.selected, self.rows = set(), []
         self.sort_key, self.reverse, self.anchor = None, False, None
         self.version, self.offset, self.left = None, 0, 0
+        self.cols, self.column_drag = [], None
+        self.full = 1
+        cache_path = getattr(getattr(controller, "cache", None), "path", None)
+        self.column_file = Path(cache_path).with_name("column-widths.json") if cache_path else None
+        self.column_widths = self.load_column_widths()
         self.current, self.dialog = None, None
         self.pending = self.debounce = None
+        self.network_request = None
         self.profile_map = {}
         self.mac = root.tk.call("tk", "windowingsystem") == "aqua"
         self.dark = tk.BooleanVar(root)
@@ -111,6 +127,36 @@ class Desktop:
                                         size=-u(size), weight=weight)
         self.initialize_view()
         root.after(150, self.tick)
+
+    def load_column_widths(self):
+        if self.column_file:
+            try:
+                raw = json.loads(self.column_file.read_text(encoding="utf-8"))
+                return {key: value for key, value in raw.items()
+                        if key in COLUMN_MIN and type(value) is int and COLUMN_MIN[key] <= value <= COLUMN_MAX}
+            except (OSError, ValueError, AttributeError):
+                pass
+        return {}
+
+    def save_column_widths(self):
+        if not self.column_file:
+            return
+        temp = None
+        try:
+            self.column_file.parent.mkdir(parents=True, exist_ok=True)
+            with NamedTemporaryFile(mode="w", encoding="utf-8", dir=self.column_file.parent,
+                                    prefix=".column-widths-", delete=False) as handle:
+                temp = Path(handle.name)
+                json.dump(self.column_widths, handle)
+            temp.replace(self.column_file)
+        except OSError:
+            pass
+        finally:
+            if temp is not None:
+                try:
+                    temp.unlink(missing_ok=True)
+                except OSError:
+                    pass
 
     def initialize_view(self):
         root, u = self.root, self.u
@@ -224,6 +270,7 @@ class Desktop:
         self.picked = self.button(row, "检测选中", lambda: self.run("selected"), lock=True)
         self.failed = self.button(row, "重测失败", lambda: self.run("failed"), "plain", lock=True)
         self.cancel = self.button(row, "取消检测", lambda: self.call(self.c.stop), "danger")
+        self.network_btn = self.button(row, "检测当前网络", self.check_current_network, "soft", lock=True)
         self.button(row, "⇩ 导出筛选 CSV", self.export, "soft", "right")
         opts = tk.Frame(controls, bg=c(WHITE))
         opts.pack(fill="x", pady=(u(4), 0))
@@ -307,8 +354,19 @@ class Desktop:
         self.body.bind("<Configure>", lambda e: self.schedule())
         self.head.bind("<Button-1>", self.header_click)
         self.head.bind("<Motion>", self.header_motion)
-        self.body.bind("<Button-1>", self.click)
-        self.body.bind("<Double-Button-1>", self.double_click)
+        self.head.bind("<B1-Motion>", self.header_drag)
+        self.head.bind("<ButtonRelease-1>", self.header_release)
+        self.head.bind("<Double-Button-1>", self.header_reset)
+        if root.tk.call("tk", "windowingsystem") == "x11":
+            # XWayland presents a primary touch as a pointer drag.
+            self.list_press = self.list_last_tap = None
+            self.body.bind("<Button-1>", self.list_pointer_down)
+            self.body.bind("<Double-Button-1>", lambda e: self.list_pointer_down(e, True))
+            self.body.bind("<B1-Motion>", self.list_pointer_move)
+            self.body.bind("<ButtonRelease-1>", self.list_pointer_up)
+        else:
+            self.body.bind("<Button-1>", self.click)
+            self.body.bind("<Double-Button-1>", self.double_click)
         self.body.bind("<MouseWheel>", lambda e: self.scroll("scroll", -int(e.delta/120) or
                        (-1 if e.delta > 0 else 1), "units"))
         self.body.bind("<Control-a>", lambda e: self.select_visible(True))
@@ -316,6 +374,18 @@ class Desktop:
         self.body.bind("<Button-3>", self.context)
         self.body.bind("<Button-4>", lambda e: self.scroll("scroll", -1, "units"))
         self.body.bind("<Button-5>", lambda e: self.scroll("scroll", 1, "units"))
+        for target in (self.head, self.body):
+            target.bind("<Shift-MouseWheel>", self.horizontal_wheel)
+            target.bind("<Shift-Button-4>", lambda e: self.hscroll("scroll", -1, "units"))
+            target.bind("<Shift-Button-5>", lambda e: self.hscroll("scroll", 1, "units"))
+            # Some X11 input drivers expose horizontal touchpad scrolling as buttons 6/7.
+            for button, direction in ((6, -1), (7, 1)):
+                try:
+                    target.bind(f"<Button-{button}>", lambda e, d=direction: self.hscroll("scroll", d, "units"))
+                except tk.TclError:
+                    pass
+        self.body.bind("<Left>", lambda e: self.hscroll("scroll", -1, "units"))
+        self.body.bind("<Right>", lambda e: self.hscroll("scroll", 1, "units"))
         if self.mac:
             self.body.bind("<Button-2>", self.context)
             self.body.bind("<Control-Button-1>", self.context)
@@ -521,7 +591,41 @@ class Desktop:
         if file:
             self.call(self.c.export, file, ids)
 
+    def check_current_network(self):
+        if self.network_request is not None or self.c.busy or getattr(self.c, "switching", False):
+            return
+        labels = [key for key, enabled in self.sites.items() if enabled.get()]
+        if not labels:
+            return
+        path, timeout = self.c.path, int(self.timeout.get())
+        result = self.network_request = SimpleQueue()
+        self.update_actions()
+
+        def check():
+            try:
+                result.put((True, network_summary(current_network(path, labels, timeout))))
+            except NetworkCheckError as exc:
+                result.put((False, str(exc)))
+            except Exception:
+                result.put((False, "当前网络检测未完成。"))
+
+        def finish():
+            try:
+                ok, output = result.get_nowait()
+            except Empty:
+                self.root.after(120, finish)
+                return
+            self.network_request = None
+            self.update_actions()
+            show = messagebox.showinfo if ok else messagebox.showwarning
+            show("当前网络（不测试候选节点）", output, parent=self.root)
+
+        Thread(target=check, daemon=True).start()
+        self.root.after(120, finish)
+
     def run(self, mode):
+        if self.network_request is not None:
+            return
         ids = self.visible_ids()
         if mode == "all":
             ids = list(self.profile_map)
@@ -619,7 +723,7 @@ class Desktop:
         self.update_detail()
 
     def update_actions(self):
-        busy = self.c.busy or getattr(self.c, "switching", False)
+        busy = self.c.busy or getattr(self.c, "switching", False) or self.network_request is not None
         ready = not busy and any(v.get() for v in self.sites.values())
         self.picked.configure(text=f"检测选中 ({len(self.selected)})")
         self.filtered.configure(text=f"检测筛选 ({len(self.rows)})")
@@ -629,6 +733,8 @@ class Desktop:
         for b, valid in ((self.main, self.profile_map), (self.filtered, self.rows),
                          (self.picked, self.selected), (self.failed, self.selected or self.rows)):
             b.configure(state="normal" if ready and valid else "disabled")
+        self.network_btn.configure(state="normal" if ready else "disabled",
+                                   text="检测当前网络" if self.network_request is None else "正在检测当前网络")
         self.main.configure(bg="#1266ba" if ready and self.profile_map else self.color(EDGE))
         self.cancel.configure(state="normal" if self.c.busy else "disabled",
                               bg=self.color("#fce8ed" if self.c.busy else BACK))
@@ -666,7 +772,7 @@ class Desktop:
             note += "  " + self.fit("、".join(names[:4]), self.u(225), "small")
             note += "…" if len(names) > 4 else ""
         else:
-            note += "双击详情，勾选多选，Enter 设为活动"
+            note += "表头右边缘拖动调宽、双击复位；下方滚动条或 Shift + 滚轮横移"
         self.hint.configure(text=note + "   ·   免登录预检，未验证实际对话")
 
     @lru_cache(maxsize=8192)
@@ -698,11 +804,20 @@ class Desktop:
         self.schedule()
 
     def hscroll(self, action, value, unit=None):
+        view = self.body.winfo_width()
         if action == "moveto":
-            self.left = round(float(value)*self.full)
+            left = round(float(value)*self.full)
         else:
-            self.left += int(value)*self.u(90 if unit == "pages" else 20)
+            step = max(1, view-self.u(36)) if unit == "pages" else self.u(32)
+            left = self.left + int(value)*step
+        self.left = max(0, min(left, self.full-view))
         self.schedule()
+        return "break"
+
+    def horizontal_wheel(self, event):
+        if event.delta:
+            return self.hscroll("scroll", -int(event.delta/120) or (-1 if event.delta > 0 else 1), "units")
+        return "break"
 
     def box(self, cn, x, y, checked, partial=False):
         d, u = self.u(7), self.u
@@ -727,22 +842,25 @@ class Desktop:
         self.offset = max(0, min(self.offset, n-self.page))
         self.vbar.set(self.offset/max(1,n), min(1, (self.offset+self.page)/max(1,n)))
         base = u(968) + (u(234) if self.address.get() else 0)
-        self.full = max(w, base)
-        self.left = max(0, min(self.left, self.full-w))
-        if w < self.full:
-            self.hbar.grid(row=2, column=0, sticky="ew")
-            self.hbar.set(self.left/self.full, (self.left+w)/self.full)
-        else:
-            self.hbar.grid_remove()
-        extra = self.full-base
+        auto_full = max(w, base)
+        extra = auto_full-base
         widths = [u(38), u(101)+int(extra*.07), u(142)+int(extra*.42),
                   u(99)+int(extra*.2), u(82)+int(extra*.04), u(62)+int(extra*.04)]
         keys = [None, "protocol", "name", "group", "delay", "score", *SITES]
         titles = ["", "类型", "别名", "订阅分组", "原延迟", "通过", *SITES]
         if self.address.get():
             keys[3:3], titles[3:3], widths[3:3] = ["server","port"], ["地址","端口"], [u(166),u(68)]
-        site_width = (self.full-sum(widths))//3
-        widths += [site_width]*3
+        site_width, remainder = divmod(auto_full-sum(widths), len(SITES))
+        widths += [site_width + int(i < remainder) for i in range(len(SITES))]
+        widths = [u(self.column_widths[key]) if key in self.column_widths else cw
+                  for key, cw in zip(keys, widths)]
+        self.full = max(w, sum(widths))
+        self.left = max(0, min(self.left, self.full-w))
+        if w < self.full:
+            self.hbar.grid(row=2, column=0, sticky="ew")
+            self.hbar.set(self.left/self.full, (self.left+w)/self.full)
+        else:
+            self.hbar.grid_remove()
         h.delete("all")
         b.delete("all")
         x = -self.left
@@ -755,8 +873,9 @@ class Desktop:
                 descending = self.reverse != (key == "score")
                 indicator = (" ↓" if descending else " ↑") if self.sort_key == key else ""
                 color = BLUE if indicator else INK
-                h.create_line(x, u(6), x, u(26), fill=self.color("#cbd9e7"))
-                self.write(h, x+u(8), u(16), title+indicator, "bold", color)
+                h.create_line(x+cw-1, u(6), x+cw-1, u(26), fill=self.color("#cbd9e7"))
+                caption = self.fit(title+indicator, cw-u(15), "bold")
+                self.write(h, x+u(8), u(16), caption, "bold", color)
             x += cw
         if not n:
             msg = "没有符合筛选条件的节点" if self.profile_map else "尚未读取到节点"
@@ -820,10 +939,54 @@ class Desktop:
                         raw, fg, font_key = "▶ " + raw, BLUE, "bold"
                     self.write(b, x+u(5), mid, self.fit(raw, cw-u(12), font_key), font_key, fg)
 
+    def column_edge(self, pointer):
+        return next(((key, cw) for x, cw, key in self.cols
+                     if key is not None and abs(pointer-(x+cw)) <= self.u(5)), None)
+
     def header_motion(self, event):
-        self.head.configure(cursor="hand2")
+        self.head.configure(cursor="sb_h_double_arrow" if self.column_drag or self.column_edge(event.x) else "hand2")
+
+    def header_drag(self, event):
+        if self.column_drag is not None:
+            key, start, width, initial = self.column_drag
+            delta = event.x_root-start
+            if delta:
+                value = round((width+delta)/self.scale)
+                self.column_widths[key] = min(COLUMN_MAX, max(COLUMN_MIN[key], value))
+            elif initial is None:
+                self.column_widths.pop(key, None)
+            else:
+                self.column_widths[key] = initial
+            self.schedule()
+        return "break"
+
+    def header_release(self, event):
+        if self.column_drag is not None:
+            key, _, _, initial = self.column_drag
+            self.header_drag(event)
+            self.column_drag = None
+            if self.column_widths.get(key) != initial:
+                self.save_column_widths()
+            self.header_motion(event)
+        return "break"
+
+    def header_reset(self, event):
+        edge = self.column_edge(event.x)
+        if edge:
+            self.column_drag = None
+            if self.column_widths.pop(edge[0], None) is not None:
+                self.save_column_widths()
+                self.schedule()
+            return "break"
+        return self.header_click(event)
 
     def header_click(self, event):
+        edge = self.column_edge(event.x)
+        if edge:
+            key, width = edge
+            self.column_drag = (key, event.x_root, width, self.column_widths.get(key))
+            self.header_motion(event)
+            return "break"
         for x, cw, key in self.cols:
             if x <= event.x < x+cw:
                 if key is None:
@@ -848,6 +1011,49 @@ class Desktop:
         op(p.id for p in self.rows)
         self.update_actions()
         self.schedule()
+
+    def list_pointer_down(self, event, double=False):
+        self.list_press = (event.x, event.y, event.y_root, self.offset, False, double, event.state)
+
+    def list_pointer_move(self, event):
+        if self.list_press is None:
+            return
+        x, y, start, offset, dragging, double, state = self.list_press
+        delta = start - event.y_root
+        threshold = max(6, self.u(8))
+        if not dragging and abs(delta) < threshold:
+            return
+        self.list_press = (x, y, start, offset, True, double, state)
+        self.list_last_tap = None
+        step = 0 if abs(delta) < threshold else 1 + (abs(delta)-threshold)//self.rh
+        target = offset + (step if delta >= 0 else -step)
+        target = max(0, min(target, len(self.rows)-self.page))
+        if target != self.offset:
+            self.offset = target
+            self.schedule()
+        return "break"
+
+    def list_pointer_up(self, event):
+        if self.list_press is None:
+            return
+        self.list_pointer_move(event)
+        x, y, _, _, dragging, double, state = self.list_press
+        self.list_press = None
+        index = y//self.rh + self.offset
+        if dragging or not (0 <= index < len(self.rows) and
+                            0 <= event.x < self.body.winfo_width() and
+                            0 <= event.y < self.body.winfo_height()):
+            self.list_last_tap = None
+            return "break"
+        event.x, event.y, event.state = x, y, state
+        key = self.rows[index].id
+        if double and key == self.list_last_tap:
+            self.list_last_tap = None
+            self.double_click(event)
+        else:
+            self.list_last_tap = key
+            self.click(event)
+        return "break"
 
     def click(self, event):
         i = event.y//self.rh + self.offset
