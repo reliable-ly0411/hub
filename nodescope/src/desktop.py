@@ -107,7 +107,7 @@ class Desktop:
         sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
         self.scale = max(.86, min(1 if self.mac else root.winfo_fpixels("1i") / 96, sw / 1020, sh / 675))
         u = self.u
-        root.title("NodeScope 2.0.0-beta.1  ·  v2rayN 节点预检")
+        root.title("NodeScope 2.0.0-beta.2  ·  v2rayN 节点预检")
         w, h = min(sw - u(26), u(1220)), min(sh - u(105), u(805))
         root.geometry(f"{w}x{h}+{max(0,(sw-w)//2)}+{max(0,(sh-h)//3)}")
         root.minsize(min(w, u(910)), min(h, u(475)))
