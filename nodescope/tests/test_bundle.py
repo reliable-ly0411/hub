@@ -50,6 +50,30 @@ class PackageTest(unittest.TestCase):
         self.assertTrue((resources / info["CFBundleIconFile"]).is_file())
         self.assertTrue((resources.parent / "MacOS" / info["CFBundleExecutable"]).is_file())
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows Tk icon handles")
+    def test_tk_window_icons(self):
+        import ctypes
+        import tkinter as tk
+        import nodescope
+
+        try:
+            generate(self.dir / "nodescope.ico")
+        except ImportError:
+            self.skipTest("Pillow only needed at build time")
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        root.withdraw()
+        from unittest.mock import patch
+        with patch.object(nodescope, "__file__", str(self.dir / "nodescope.py")):
+            nodescope.set_icon(root, tk)
+        root.update_idletasks()
+        user = ctypes.windll.user32
+        window = user.GetParent(root.winfo_id())
+        # WM_GETICON 的 ICON_SMALL、ICON_BIG 应使用各自的图层。
+        small, big = (user.SendMessageW(window, 0x7F, kind, 0) for kind in (0, 1))
+        self.assertTrue(small and big)
+        self.assertNotEqual(small, big)
+
     def test_generated_icons(self):
         try:
             from PIL import Image

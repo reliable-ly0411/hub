@@ -13,7 +13,8 @@ def generate(target):
     target.parent.mkdir(parents=True, exist_ok=True)
     with Image.open(SOURCE) as image:
         if target.suffix == ".ico":
-            image.save(target, sizes=[(n, n) for n in ICO_SIZES])
+            # Tk 8.6 在全 PNG 的 ICO 中可能只放大首帧。DIB 让窗口分别加载大小图标。
+            image.save(target, bitmap_format="bmp", sizes=[(n, n) for n in ICO_SIZES])
         else:
             image.save(target)
     with Image.open(target) as check:
