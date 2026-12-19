@@ -2,10 +2,11 @@
 
 这里集中分发我自己开发、改造或移植的小工具。按项目找下载，不用在不同仓库间翻找。
 
-| 工具 | 用途 | 平台 | 下载 |
-| --- | --- | --- | --- |
-| **NodeScope** | v2rayN 节点与当前网络连通性预检 | Windows、Linux、macOS | [beta.3 预发布](https://github.com/reliable-ly0411/hub/releases/tag/nodescope-v2.0.0-beta.3) · [beta.2](https://github.com/reliable-ly0411/hub/releases/tag/nodescope-v2.0.0-beta.2) · [beta.1](https://github.com/reliable-ly0411/hub/releases/tag/nodescope-v2.0.0-beta.1) · [访客 Agent 安装与排障](nodescope/AGENT-SETUP.md) · [开发 Agent 接续指南](nodescope/AGENTS.md) |
-| **Eleven**（CyanogenMod 独立移植版） | 本地音乐播放和音频频谱 | Android 9 / 11 模拟器已验证 | [推荐下载](Eleven-CM12.1-Standalone-Android9-11-tested.zip) · [安装与旧版](#eleven) |
+| 类别 | 工具 | 用途 | 平台 | 下载与文档 |
+| --- | --- | --- | --- | --- |
+| 网络检测 | **[NodeScope](nodescope/)** | v2rayN 节点与当前网络连通性预检 | Windows、Linux、macOS | [beta.3 预发布](https://github.com/reliable-ly0411/hub/releases/tag/nodescope-v2.0.0-beta.3) · [beta.2](https://github.com/reliable-ly0411/hub/releases/tag/nodescope-v2.0.0-beta.2) · [beta.1](https://github.com/reliable-ly0411/hub/releases/tag/nodescope-v2.0.0-beta.1) · [访客 Agent 安装与排障](nodescope/AGENT-SETUP.md) · [开发 Agent 接续指南](nodescope/AGENTS.md) |
+| 手机控制 | **[Redmi Connect](redmi-connect/)** | Redmi K40S 触屏失灵时，通过 USB 投屏、用电脑键鼠操作和输入中文 | Ubuntu 24.04 x64（X11） | [0.1.0-beta.1 预发布](https://github.com/reliable-ly0411/hub/releases/tag/redmi-connect-v0.1.0-beta.1) · [首次使用](redmi-connect/AGENT-SETUP.md) · [排错](redmi-connect/TROUBLESHOOTING.md) · [开发接续](redmi-connect/AGENTS.md) |
+| 影音播放 | **Eleven**（CyanogenMod 独立移植版） | 本地音乐播放和音频频谱 | Android 9 / 11 模拟器已验证 | [推荐下载](Eleven-CM12.1-Standalone-Android9-11-tested.zip) · [安装与旧版](#eleven) |
 
 ## 下载与版本
 

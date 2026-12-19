@@ -1,0 +1,57 @@
+--- a/app/src/keyboard_sdk.c
++++ b/app/src/keyboard_sdk.c
+@@ -315,16 +315,37 @@
+         }
+     }
+ 
+-    struct sc_control_msg msg;
+-    msg.type = SC_CONTROL_MSG_TYPE_INJECT_TEXT;
+-    msg.inject_text.text = strdup(event->text);
+-    if (!msg.inject_text.text) {
+-        LOGW("Could not strdup input text");
++    // Local Redmi launcher: send a completed UTF-8 IME phrase in one
++    // Android paste. KeyCharacterMap cannot synthesize Han characters.
++    // No host clipboard access, preedit forwarding, or global key hooks.
++    bool paste = false;
++    if (kb->key_inject_mode == SC_KEY_INJECT_MODE_TEXT) {
++        for (const char *p = event->text; *p; ++p) {
++            if ((unsigned char) *p >= 0x80) {
++                paste = true;
++                break;
++            }
++        }
++    }
++
++    char *text = strdup(event->text);
++    if (!text) {
++        LOG_OOM();
+         return;
+     }
++    struct sc_control_msg msg;
++    if (paste) {
++        msg.type = SC_CONTROL_MSG_TYPE_SET_CLIPBOARD;
++        msg.set_clipboard.sequence = SC_SEQUENCE_INVALID;
++        msg.set_clipboard.text = text;
++        msg.set_clipboard.paste = true;
++    } else {
++        msg.type = SC_CONTROL_MSG_TYPE_INJECT_TEXT;
++        msg.inject_text.text = text;
++    }
+     if (!sc_controller_push_msg(kb->controller, &msg)) {
+-        free(msg.inject_text.text);
+-        LOGW("Could not request 'inject text'");
++        free(text);
++        LOGW("Could not queue keyboard text");
+     }
+ }
+ 
+--- a/app/src/version.c
++++ b/app/src/version.c
+@@ -14,6 +14,7 @@
+ 
+ void
+ scrcpy_print_version(void) {
++    puts("Local Redmi desktop client with UTF-8 IME paste (--prefer-text)");
+     printf("\nDependencies (compiled / linked):\n");
+ 
+     int sdl = SDL_GetVersion();

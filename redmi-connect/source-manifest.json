@@ -1,0 +1,36 @@
+{
+  "name": "Redmi Connect",
+  "version": "0.1.0-beta.1",
+  "tag": "redmi-connect-v0.1.0-beta.1",
+  "platform": "Ubuntu 24.04 x86_64, GNOME X11, IBus",
+  "device": "Redmi K40S",
+  "client_patch": "ime/desktop-ime.patch",
+  "scrcpy": {
+    "version": "5.1",
+    "commit": "3d624f8bab1295f3e8afc104296024128f62189a",
+    "archive": "scrcpy-v5.1.tar.gz",
+    "url": "https://codeload.github.com/Genymobile/scrcpy/tar.gz/refs/tags/v5.1",
+    "sha256": "af919613f5676cd5310e5b0a4a9bbf58f8f34dd35ff34f00d3ba5f2d93958763"
+  },
+  "sdl": {
+    "version": "3.4.22",
+    "commit": "4efb4a0d95e8187a77f2574d197e6843e483c5bf",
+    "archive": "SDL3-3.4.22.tar.gz",
+    "url": "https://github.com/libsdl-org/SDL/releases/download/release-3.4.22/SDL3-3.4.22.tar.gz",
+    "sha256": "60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427"
+  },
+  "runtime": {
+    "archive": "scrcpy-linux-x86_64-v5.1.tar.gz",
+    "url": "https://github.com/Genymobile/scrcpy/releases/download/v5.1/scrcpy-linux-x86_64-v5.1.tar.gz",
+    "sha256": "2baf9aa7ce484f23fea9acde48dc9d339a271c04ba36df301a6741ffa96e769e",
+    "files": {
+      "LICENSE": "01c12035bf35af37241298dc7ad538eb2a07e5c940437bc6876feeaa9d1951d0",
+      "adb": "7ec1bd2cb7929014cc9f39dfbf921c69a3137bfeb7d7c7eda44da808a2351de9",
+      "scrcpy": "d7a9aa3c6af0aa2df0aadcfd3751202acb6064d194203618d8643faf4ad1a255",
+      "scrcpy-server": "7adb82c9634e015df3b34d7eef44a2a0fde4cd2a5d302a886e438e47f15c1739",
+      "disconnected.png": "e394873cd3e2cc3ab0cca6212b10ed2a8a0fad11a05675c8a9fa6f26f3ae12c0",
+      "scrcpy.png": "8e8ca237898faa16014cdd118396af53405b423f3db0508c50cc3edce08eb313",
+      "scrcpy.1": "36e9123c2bf1cba7e9c66b0313e16f67b0470b1f22d06c525ba1713acce22c82"
+    }
+  }
+}
