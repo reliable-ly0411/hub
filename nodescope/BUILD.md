@@ -1,4 +1,4 @@
-# NodeScope 2.0.0-beta.3 源码和复现说明（未发布）
+# NodeScope 2.0.0-beta.3 源码和复现说明
 
 本项目按 GPL-3.0 交付，许可文本见 LICENSE。检测前端、桥接和测试为本次新增。compile 目录来自 [2dust/v2rayN](https://github.com/2dust/v2rayN/tree/1883178b5f1e222b6c6db2782e7a3d989b7cc18f/v2rayN)，已包含 GlobalHotKeys 子模块 162d401dfe0140b41d1fa349b9aadb4060e739b1。修改日期为 2026-12-17。保留了上游程序本身的设置和界面。
 
@@ -48,7 +48,7 @@ py -3.12 test_pipe_host.py
 
 beta.2 没有修改原生联动补丁或其上游。四个 Linux/macOS 包更新 Python 前端并保留已校验的 beta.1 同平台原生联动与 psutil 组件；Windows 前端单独使用 PyInstaller 生成。正式校验值以对应预发布附件为准。
 
-## 本地候选的增量打包
+## beta.3 增量打包
 
 本轮从 main 的 85ec5fc 开始，代码及构建脚本对应 34b67cb。继续使用 [beta.2 附件](https://github.com/reliable-ly0411/hub/releases/tag/nodescope-v2.0.0-beta.2) 中已核验的原生联动和 POSIX psutil。先核对同页 SHA256SUMS.txt 和本目录 source-manifest.json 中的摘要，解压到新的 components 子目录。勿从运行中的安装目录复制。下文的 win-x64 等占位目录直接包含 native。构建前端不需要重新发布 .NET 或运行 Actions。
 
@@ -59,7 +59,7 @@ py -3.12 -m pip install PyInstaller==6.22.3 Pillow==13.0.0
 py -3.12 -B build_portable.py --with-portable components/win-x64/native
 ```
 
-- 将 dist/NodeScope.exe、dist/native、VERSION、LICENSE、ThirdPartyNotices.txt、Inspect-NodeScope.ps1、本文和使用说明放入新的目录包。另取 dist/NodeScope-Portable.exe 作为唯一可执行交付文件，可加版本号。随交付提供许可、依赖声明和源码。
+- 将 dist/NodeScope.exe、dist/native、VERSION、LICENSE、ThirdPartyNotices.txt、Inspect-NodeScope.ps1、本文、AGENT-SETUP.md 和使用说明放入新的目录包。另取 dist/NodeScope-Portable.exe 作为唯一可执行交付文件，可加版本号。随交付提供许可、依赖声明和源码。
 - 单文件包嵌入压缩后的联动客户端、版本文件及客户端摘要。启动检测器不启动联动。仅用户确认启动联动后才会将客户端写入本机 data 下的独立版本目录，重新使用时核对摘要和版本，发现不一致即停止。避免运行时间长的客户端依赖前端临时解包目录。
 - 两个 EXE 通过相同源图生成 16、20、24、32、40、48、64、128、256 px DIB 图层，Tk 单独设置窗口和类图标。Windows 版本资源的产品版本字符串保留先行后缀。
 
@@ -72,7 +72,9 @@ python3 -B build_posix.py macos components/osx-x64 dist/osx-x64
 python3 -B build_posix.py macos components/osx-arm64 dist/osx-arm64
 ```
 
-本轮 Linux x64 另带 [python-build-standalone 20261215](https://github.com/astral-sh/python-build-standalone/releases/tag/20261215) 的 x86_64-unknown-linux-gnu 安装树（解压后的 python 目录），便于没有系统 Tk 的 GPD 使用。用同一来源的 Windows x64 CPython 构建 Windows 前端。具体文件和摘要见 source-manifest.json。省略 --runtime 时使用系统 Python。打包为 tar.gz 时保留符号链接和执行权限。Linux 在解压目录执行 `python3 install-desktop.py` 生成用户入口，验证时可指定临时 XDG_DATA_HOME。不要覆盖 nodescope-local.desktop。
+本轮 Linux x64 另带 [python-build-standalone 20261215](https://github.com/astral-sh/python-build-standalone/releases/tag/20261215) 的 x86_64-unknown-linux-gnu 安装树（解压后的 python 目录），便于没有系统 Tk 的 GPD 使用。用同一来源的 Windows x64 CPython 构建 Windows 前端。具体文件和摘要见 source-manifest.json。省略 --runtime 时使用系统 Python。打包为 tar.gz 时保留符号链接和执行权限。Linux 在解压目录执行 `python3 install-desktop.py` 生成用户入口，验证时可指定临时 XDG_DATA_HOME。升级时先核对旧入口的目标与图标，按 [访客排障指南](AGENT-SETUP.md#按症状排障) 处理重复入口。
+
+独立源码包以标签的 `nodescope/` 目录为根，加入已验证的 beta.2 独立源码包中未变的 `compile/`。原包摘要见 `source-manifest.json`。`SOURCE-SHA256SUMS` 校验维护文件，单独的 `compile/SOURCE-SHA256SUMS` 从 `compile/` 内执行，校验原生源码。运行包中只附访客指南，开发指南随源码包提供。
 
 ## 启动问题与签名
 
@@ -82,7 +84,7 @@ python3 -B build_posix.py macos components/osx-arm64 dist/osx-arm64
 .\Inspect-NodeScope.ps1 -File .\NodeScope.exe | Set-Content -Encoding UTF8 .\file-check.json
 ```
 
-仅在允许执行该候选的环境运行离线启动检查。原 beta.2 没有这个选项。出现策略拦截时先保留错误，不修改执行策略、系统防护或文件下载标记。
+仅在允许执行该版本的环境运行离线启动检查。原 beta.2 没有这个选项。出现策略拦截时先保留错误，不修改执行策略、系统防护或文件下载标记。
 
 ```powershell
 $p = Start-Process -FilePath .\NodeScope.exe -ArgumentList '--startup-check' -Wait -PassThru

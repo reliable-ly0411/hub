@@ -1,7 +1,7 @@
 {
   "project": "NodeScope",
   "version": "2.0.0-beta.3",
-  "tag": null,
+  "tag": "nodescope-v2.0.0-beta.3",
   "license": "GPL-3.0",
   "source": [
     {
@@ -61,7 +61,8 @@
       "NodeScope-2.0.0-beta.2-Linux-x64.tar.gz": "9cb9cfbf70ceecf73242b6edea377f14019dd02e06f5404547d7350422191027",
       "NodeScope-2.0.0-beta.2-Windows-x64.zip": "073e6ae45a74c8f47cf93465a422e444f4ac7ff01afc6176ee996e9cf04094e8",
       "NodeScope-2.0.0-beta.2-macOS-arm64.tar.gz": "1eb5e8864997c419e8087355e9accef46d255129999689b2984c3828bd99cc7b",
-      "NodeScope-2.0.0-beta.2-macOS-x64.tar.gz": "16cb13bf405cc001414a76c1a772204789435a0d4933f8dd08a54ed02fa0536b"
+      "NodeScope-2.0.0-beta.2-macOS-x64.tar.gz": "16cb13bf405cc001414a76c1a772204789435a0d4933f8dd08a54ed02fa0536b",
+      "NodeScope-2.0.0-beta.2-source.zip": "3b2f5562f41ba4c95c8775cabff73f87009a7b796f206c02be66818fd0edf581"
     },
     "python_standalone_sha256": {
       "cpython-3.12.16+20261215-x86_64-pc-windows-msvc-install_only.tar.gz": "b5bd28026facbca690b9bd546d98e638a1fa9351298de0896f0d31073c4e7a81",
@@ -78,9 +79,8 @@
       "logs",
       "temporary build directories"
     ],
-    "standalone_source": null,
-    "digest_file": "SHA256SUMS.txt",
-    "frontend_source": "NodeScope-2.0.0-beta.3-maintenance-source.zip"
+    "standalone_source": "NodeScope-2.0.0-beta.3-source.zip",
+    "digest_file": "SHA256SUMS.txt"
   },
   "beta1_validation": {
     "python": 57,
@@ -97,8 +97,9 @@
     "linux_runtime": false,
     "macos_runtime": false
   },
-  "published": false,
   "baseline": "85ec5fca224f6ec9d718b91c777110c28cf34065",
   "runtime_commit": "34b67cb5e3eab5035d92f514bd7953012ef8db52",
-  "validation": "VALIDATION.md"
+  "validation": "VALIDATION.md",
+  "release_type": "prerelease",
+  "release_url": "https://github.com/reliable-ly0411/hub/releases/tag/nodescope-v2.0.0-beta.3"
 }
