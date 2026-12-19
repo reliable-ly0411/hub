@@ -1,17 +1,22 @@
-# NodeScope 2.0.0-beta.3（本地候选，未发布）
+# NodeScope 2.0.0-beta.3 预发布
 
-[本轮验证与限制](VALIDATION.md) · [已发布的 beta.2](https://github.com/reliable-ly0411/hub/releases/tag/nodescope-v2.0.0-beta.2) · [使用说明](使用说明.md) · [构建与测试](BUILD.md) · [Agent 安装配置](AGENT-SETUP.md) · [历史 beta.1 校验值](SHA256SUMS.txt) · [来源与构建环境](source-manifest.json)
+[下载 beta.3](https://github.com/reliable-ly0411/hub/releases/tag/nodescope-v2.0.0-beta.3) · [本轮验证与限制](VALIDATION.md) · [已发布的 beta.2](https://github.com/reliable-ly0411/hub/releases/tag/nodescope-v2.0.0-beta.2) · [使用说明](使用说明.md) · [构建与测试](BUILD.md) · [历史 beta.1 校验值](SHA256SUMS.txt) · [来源与构建环境](source-manifest.json)
+
+**给 Agent 的两条入口**
+
+- [在自己的设备上安装、使用和排障](AGENT-SETUP.md) · 可直接复制任务给 Agent，按系统选包、核对摘要，处理启动、入口、主题和检测错误。
+- [接续开发和验证代码](AGENTS.md) · 确认基线与模块边界，复现问题、跑定向测试，核对构建和交付范围。
 
 NodeScope 配合 v2rayN 7.25.6 使用。它按节点检查 Gemini、ChatGPT 和 GitHub 的匿名响应，显示地区线索、HTTP、连接错误及分项证据。通过预检不能确认登录、订阅、额度或真实对话可用。浏览器复核使用独立的临时目录。
 
-## beta.3 候选
+## beta.3 改动
 
-本轮新增单文件分发、离线启动诊断和界面偏好，继续验证 2.0.0 的联动协议与结果格式。版本从已发布的 beta.2 递进至 beta.3。保留 7.25.6 原生组件、命令行、数据库和列宽格式。此次没有创建新标签。
+本轮新增单文件分发、离线启动诊断和界面偏好，继续验证 2.0.0 的联动协议与结果格式。版本从已发布的 beta.2 递进至 beta.3。保留 7.25.6 原生组件、命令行、数据库和列宽格式。对应标签为 `nodescope-v2.0.0-beta.3`。
 
-- Windows 原目录包保留，另可生成包含联动组件的单文件 EXE。两者都可直接启动；单文件版在首次主动联动时才展开配套客户端。见 [启动问题与签名](BUILD.md#启动问题与签名) 和 [基线复现](BASELINE.md)。
+- Windows 保留目录包，另提供包含联动组件的单文件 EXE。两者都可直接启动。单文件版在首次主动联动时才展开配套客户端。见 [启动问题与签名](BUILD.md#启动问题与签名) 和 [基线复现](BASELINE.md)。
 - 启动时先显示窗口，按需初始化网络 TLS。设置、节点检测和“检测当前网络”保持独立，后者的结果不写进节点表。逐节点检测遇到无法核实的 TUN 路由，仍提示关闭 TUN 后再试。
 - 暗色在当前窗口即刻切换，保存在 `data/ui.json`。小屏可展开检测设置，列宽自动适配。列表支持轻点选择、双击详情、拖动滚动、Shift＋滚轮横移。
-- Linux 提供独立桌面入口生成脚本，macOS 提供 .app 和命令入口，图标都来自原 ICO 中的 256 像素透明 PNG。
+- Linux 提供独立桌面入口生成脚本，macOS 提供 .app 和命令入口，三端图标统一使用 `src/nodescope.png` 中的 256 像素透明图。
 
 ## beta.2 历史改动
 
@@ -29,7 +34,7 @@ NodeScope 配合 v2rayN 7.25.6 使用。它按节点检查 Gemini、ChatGPT 和 
 
 ## 仓库与源码包
 
-本目录维护跨平台检测器、测试、使用文档、许可证和针对固定上游的 [补丁](v2rayN.patch)。打包产物放在预发布附件中。已发布的 beta.2 独立源码包是 `NodeScope-2.0.0-beta.2-source.zip`，包含已应用补丁的上游工程和 GlobalHotKeys。发布页的独立源码附件包含完整联动工程。GitHub 自动生成的源码包以标签内容为准，并不包含该附件里的完整联动工程。
+本目录维护跨平台检测器、测试、使用文档、许可证和针对固定上游的 [补丁](v2rayN.patch)。打包产物放在预发布附件中。[beta.3 独立源码包](https://github.com/reliable-ly0411/hub/releases/download/nodescope-v2.0.0-beta.3/NodeScope-2.0.0-beta.3-source.zip) 包含本目录的维护文件、已应用补丁的上游工程和 GlobalHotKeys。GitHub 自动生成的源码包以标签内容为准，并不包含该附件里的完整联动工程。
 
 在对应版本独立源码包内按 BUILD.md 构建。若从本仓库还原，请在本目录以外新建空目录，将本目录内容复制进去，保留源文件换行。将以下两个提交对应的源码放入该副本，再从副本根目录执行 `git apply --check v2rayN.patch` 和 `git apply v2rayN.patch`，随后按 BUILD.md 构建。
 
@@ -46,4 +51,4 @@ Windows 检测器 57 项测试及原生测试工程的 23 项断言通过。使�
 
 Linux 和 macOS 的 x64、ARM64 包已核验原生程序架构、执行权限与内容。目标机交互、系统签名与实际联网尚未验收。Windows 和 macOS 软件包未由本项目进行发行签名，macOS 未公证。
 
-校验时将 SHA256SUMS.txt 放到下载目录，按其中列出的原始文件名计算 SHA-256。仓库内的 [SOURCE-SHA256SUMS](SOURCE-SHA256SUMS) 以本目录为基准，覆盖除该清单自身以外的维护文件。
+校验时将同一预发布页的附件 `SHA256SUMS.txt` 放到下载目录，按其中列出的原始文件名计算 SHA-256。仓库内的 [SOURCE-SHA256SUMS](SOURCE-SHA256SUMS) 以本目录为基准，覆盖除该清单自身以外的维护文件。

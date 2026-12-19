@@ -1,8 +1,8 @@
-# NodeScope 2.0.0-beta.3 本地候选验证
+# NodeScope 2.0.0-beta.3 预发布验证
 
 2026-12-19 · GPD Ubuntu · 分支 `feature/nodescope-desktop-portable` · 基线 `85ec5fc` · 成品代码 `34b67cb5e3eab5035d92f514bd7953012ef8db52`
 
-这是本地开发结果。已发布的 beta.2、旧 Windows 包和 GPD 上的 beta.1 安装均保留。未合并、推送、打标签、发布或触发 Actions。没有占用实际桌面。新增的离线诊断、界面偏好和分发形态沿用 2.0.0 的协议与数据边界，因此采用下一个先行编号 beta.3。
+本次程序验证使用隔离显示环境，保留 beta.2 发布和旧 Windows 目录包形式。未使用 Actions。新增的离线诊断、界面偏好和分发形态沿用 2.0.0 的协议与数据边界，因此采用下一个先行编号 beta.3。
 
 ## Windows 双击无主窗口
 
@@ -48,8 +48,14 @@
 
 macOS 和 Linux ARM64 需要目标机提供 Python 3.11+ 与 Tk。macOS 的数据保存在用户 Library/Application Support/NodeScope/data，未迁移旧数据。其余包使用程序旁 data 目录。Windows 单文件版首次主动联动时还需约 190 MiB 存放配套客户端。
 
+## Linux 应用入口与偏好复查
+
+GPD Ubuntu 的旧 `nodescope-local.desktop` 曾使用 v2rayN 图标。升级后收到菜单图标仍旧、暗色重开丢失的反馈。旧入口的实际运行版本未能还原。备份并移出旧入口后，使用独立的 `NodeScope.desktop`、`StartupWMClass=Nodescope` 和同源专用 PNG 图标。桌面文件校验通过，GTK 的 32、48、64、128、256 像素查询都指向新图标。
+
+在私有 D-Bus 与 Xvfb 中通过 `gtk-launch NodeScope.desktop` 启动已安装的 beta.3，模拟点击后 `ui.json` 立即为 `{"dark": true}`。正常退出并从相同入口启动第二个进程，勾选状态与暗色背景均保持。验证只覆盖这个入口及隔离环境中的重启。尚未确认用户实际固定栏的渲染和物理输入表现。
+
 ## 操作边界
 
 未改用户代理、节点、路由、DNS 或 TUN，未执行真实联动、节点切换、负载均衡、真实 TUN 重载或真实联网检测。未执行依赖真实 v2rayN 的 --self-test --local-check，未重建原生工程。isolation.py、checks.py 和 v2rayN.patch 与基线相同，仍保留无法确认路由时关闭 TUN 后再试的提示。只读「检测当前网络」不产生候选节点的检测结论。
 
-各成品 SHA-256 以本批输出目录的 SHA256SUMS.txt 为准。源码目录内同名文件是旧版历史清单。维护源码包不含编译后的第三方客户端及完整上游工程，按 README.md 的固定提交与补丁复现。
+各成品 SHA-256 以同一预发布页的 `SHA256SUMS.txt` 为准。源码目录内同名文件是旧版历史清单。预发布运行包同步了说明文件，程序和原生组件沿用通过上述验证的字节。独立源码包包含对应的 `compile/` 上游工程。
