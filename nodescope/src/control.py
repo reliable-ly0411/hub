@@ -92,9 +92,9 @@ def export_csv(path, profiles, results, labels):
 
 
 class Controller:
-    def __init__(self, data_dir, install=None, *, autoload=True):
+    def __init__(self, data_dir, install=None, *, autoload=True, native_dir=None):
         self.cache = Cache(Path(data_dir) / "results.sqlite3")
-        self.link = Link(data_dir)
+        self.link = Link(data_dir, native_dir)
         self.render_gemini = False
         self.active_id, self._undo, self._pending = "", None, None
         self._next_active = 0

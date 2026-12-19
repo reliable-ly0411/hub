@@ -14,6 +14,13 @@ import nodescope
 
 
 class StartupTests(unittest.TestCase):
+    def test_mac_resources_are_separate_from_data(self):
+        entry = Path.home() / "NodeScope.app/Contents/Resources/nodescope.py"
+        with patch.object(nodescope, "__file__", str(entry)), patch.object(sys, "platform", "darwin"):
+            data, native = nodescope.app_dirs()
+        self.assertEqual(data, Path.home() / "Library/Application Support/NodeScope/data")
+        self.assertEqual(native, entry.resolve().parent / "native")
+
     def test_import_without_tls(self):
         code = """import ssl
 def unavailable():

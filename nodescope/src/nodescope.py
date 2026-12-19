@@ -54,6 +54,29 @@ def dpi():
         ctypes.windll.user32.SetProcessDPIAware()
 
 
+def set_icon(root, tk):
+    source = Path(__file__).parent
+    icon = source / "nodescope.ico"
+    try:
+        if sys.platform == "win32" and icon.is_file():
+            # Tk 的 default 只设置窗口类图标，任务栏还可能向主窗口请求 WM_GETICON。
+            root.iconbitmap(default=str(icon))
+            root.iconbitmap(str(icon))
+        else:
+            root.iconphoto(True, tk.PhotoImage(master=root, file=source / "nodescope.png"))
+    except tk.TclError:
+        pass  # 资源解码失败不阻断主窗口。
+
+
+def app_dirs():
+    # 资源随程序，运行数据不能写进临时解包目录或 .app 内部。
+    source = Path(__file__).resolve().parent
+    if sys.platform == "darwin" and source.parent.name == "Contents":
+        return Path.home() / "Library/Application Support/NodeScope/data", source / "native"
+    base = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else source
+    return base / "data", base / "native"
+
+
 def main():
     check = "--startup-check" in sys.argv
     stage = "加载运行库"
@@ -66,23 +89,20 @@ def main():
         stage = "创建窗口"
         if sys.platform == "win32":
             dpi()
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("reliable-ly0411.NodeScope")
         root = tk.Tk(className="NodeScope")
         root.withdraw()
-        icon = Path(__file__).with_name("nodescope.ico")
-        if sys.platform == "win32" and icon.exists():
-            try:
-                root.iconbitmap(default=str(icon))
-            except tk.TclError:
-                pass  # 图标解码失败不影响检测窗口启动。
+        set_icon(root, tk)
         stage = "加载数据"
-        base = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
-        store = Controller(base / "data", autoload=not check and "--self-test" in sys.argv)
+        data, native = app_dirs()
+        store = Controller(data, native_dir=native, autoload=not check and "--self-test" in sys.argv)
         stage = "初始化界面"
         desktop = Desktop(root, store)
         if check:
             # 仅检查本机组件，使用空控制器，不枚举代理、读取节点或访问网络。
             root.update_idletasks()
             report = diagnostic("界面初始化成功")
+            report["title"] = root.title()
             report["tk"] = root.tk.call("info", "patchlevel")
             root.destroy()
             stage = "本机 TLS 初始化"
@@ -144,7 +164,7 @@ def main():
             store.stop()
         finish()
 
-    def report(_, error, tb):
+    def report(_, error, _traceback):
         write_report(diagnostic("界面回调", error))
         store.stop()
         if not closing:
