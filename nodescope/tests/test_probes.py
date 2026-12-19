@@ -50,9 +50,21 @@ class ProbeTests(unittest.TestCase):
             self.assertEqual(probes.probe(10001, "Gemini", 2, self.cancel)["state"], "unknown")
             self.assertEqual(req.await_count, 4)
 
+    def test_tls_setup_failure_is_local_and_retryable(self):
+        probes.tls_context.cache_clear()
+        with patch("ssl.create_default_context", side_effect=ssl.SSLError(1, "secret")), \
+                patch("probes.asyncio.open_connection") as connect:
+            result = probes.probe(10001, "GitHub", 2, self.cancel)
+            self.assertEqual(result["state"], "tls")
+            self.assertEqual(result["phase"], "本机 TLS 初始化")
+            self.assertIn("SSLError 1", result["detail"])
+            self.assertNotIn("secret", str(result))
+            connect.assert_not_called()
+        self.assertTrue(probes.tls_context().check_hostname)
+
     def test_tls(self):
-        self.assertTrue(probes._CONTEXT.check_hostname)
-        self.assertEqual(probes._CONTEXT.verify_mode, ssl.CERT_REQUIRED)
+        self.assertTrue(probes.tls_context().check_hostname)
+        self.assertEqual(probes.tls_context().verify_mode, ssl.CERT_REQUIRED)
         with patch.object(probes, "_request", side_effect=ssl.SSLCertVerificationError("secret")):
             result = probes.probe(10001, "ChatGPT", 2, self.cancel)
             self.assertEqual(result["state"], "certificate")
@@ -108,7 +120,7 @@ class ProbeTests(unittest.TestCase):
         for number, reason in [(10, "过期"), (62, "主机名"), (20, "不受信任")]:
             exc = ssl.SSLCertVerificationError()
             exc.verify_code = number
-            self.assertIn(reason, probes._certificate_reason(exc))
+            self.assertIn(reason, probes.certificate_detail(exc))
 
     def test_stage_timeout(self):
         for phase in ("远端 TLS 握手", "等待 HTTP 首字节", "读取 HTTP 正文"):
@@ -170,7 +182,7 @@ class ProbeTests(unittest.TestCase):
                     self.assertEqual(result["state"], "ok")
                     self.assertEqual(observed[1], b"\x05\x01\x00\x03\x0agithub.com\x01\xbb")
                     self.assertEqual(observed[2], b"GET / HTTP/1.1\r\n")
-                    tls.assert_awaited_once_with(probes._CONTEXT, server_hostname="github.com")
+                    tls.assert_awaited_once_with(probes.tls_context(), server_hostname="github.com")
                 else:
                     self.assertEqual(result["state"], mode)
 

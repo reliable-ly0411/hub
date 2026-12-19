@@ -1,6 +1,7 @@
 """Anonymous page probes. Every socket connects to the supplied loopback SOCKS port."""
 import asyncio
 import errno
+from functools import cache
 import html
 import json
 import re
@@ -22,7 +23,31 @@ _AUX = {
     "ChatGPT": (("边缘节点地区", _TRACE), ("OpenAI 合规接口", _COOKIE)),
 }
 _LIMIT = 64 * 1024
-_CONTEXT = ssl.create_default_context()
+
+
+class TLSSetupError(Exception):
+    """仅携带可显示的本地错误类别和代码。"""
+
+
+def tls_detail(exc, message="TLS 握手失败"):
+    # 不输出服务器返回的文本、证书名称或用户路径。
+    reason = getattr(exc, "reason", None)
+    if reason and re.fullmatch(r"[A-Z0-9_]+", reason):
+        return f"{message}（{reason}）"
+    if getattr(exc, "winerror", None):
+        return f"{message}（WinError {exc.winerror}）"
+    if getattr(exc, "errno", None):
+        return f"{message}（{type(exc).__name__} {exc.errno}）"
+    return message
+
+
+@cache
+def tls_context():
+    # 两条检测路径共享系统信任链。仅缓存成功的初始化，失败时不建连，允许重试。
+    try:
+        return ssl.create_default_context()
+    except (OSError, ValueError) as exc:
+        raise TLSSetupError(tls_detail(exc, "本机 TLS 或信任库初始化失败")) from exc
 
 
 class _Progress:
@@ -117,6 +142,8 @@ async def _body(reader, headers, *, gemini_app=False):
 
 
 async def _request(port, host, path, progress):
+    progress.phase = "本机 TLS 初始化"
+    context = tls_context()
     # A preconnected numeric IPv4 socket avoids both host lookup and proxy discovery.
     progress.phase = "连接本机代理"
     progress.code = None
@@ -134,7 +161,7 @@ async def _request(port, host, path, progress):
     try:
         await _tunnel(reader, writer, host, progress)
         progress.phase = "远端 TLS 握手"
-        await writer.start_tls(_CONTEXT, server_hostname=host)
+        await writer.start_tls(context, server_hostname=host)
         progress.phase = "发送 HTTP 请求"
         accept = {_COOKIE: "application/json", _TRACE: "text/plain"}.get(path, "text/html,application/xhtml+xml")
         writer.write((f"GET {path} HTTP/1.1\r\nHost: {host}\r\n"
@@ -372,9 +399,14 @@ async def _bounded(port, site, deadline, cancel, progress):
         await asyncio.gather(task, return_exceptions=True)
 
 
-def _certificate_reason(exc):
+def certificate_detail(exc):
     number = getattr(exc, "verify_code", None)
     message = str(getattr(exc, "verify_message", exc)).lower()
+    reason = _certificate_reason(number, message)
+    return f"{reason}（verify_code={number}）" if number is not None else reason
+
+
+def _certificate_reason(number, message):
     if number == 10 or "expired" in message:
         return "证书已过期，请核对系统时间"
     if number == 9 or "not yet valid" in message:
@@ -400,12 +432,14 @@ async def _check(port, site, deadline, cancel, on_port, path):
             state, detail = "timeout", "检测超时"
         else:
             state, detail, code = await _bounded(port, site, deadline, cancel, progress)
+    except TLSSetupError as exc:
+        state, detail = "tls", str(exc)
     except ssl.SSLCertVerificationError as exc:
-        state, detail = "certificate", _certificate_reason(exc)
+        state, detail = "certificate", certificate_detail(exc)
     except (ssl.SSLEOFError, EOFError):
         state, detail = "eof", progress.phase + "时连接提前关闭"
-    except ssl.SSLError:
-        state, detail = "tls", "TLS 协议或握手错误"
+    except ssl.SSLError as exc:
+        state, detail = "tls", tls_detail(exc)
     except TimeoutError:
         state, detail = "timeout", progress.phase + "超时"
     except ConnectionRefusedError:

@@ -92,7 +92,7 @@ def export_csv(path, profiles, results, labels):
 
 
 class Controller:
-    def __init__(self, data_dir, install=None):
+    def __init__(self, data_dir, install=None, *, autoload=True):
         self.cache = Cache(Path(data_dir) / "results.sqlite3")
         self.link = Link(data_dir)
         self.render_gemini = False
@@ -106,6 +106,10 @@ class Controller:
         self._before = {}
         self._saved = time.monotonic()
         self._cache_fail = False
+        if autoload:
+            self.load_initial(install)
+
+    def load_initial(self, install=None):
         try:
             source = Path(install) if install else find_install()
             self.path = str(source)

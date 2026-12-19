@@ -10,7 +10,7 @@ import re
 import ssl
 import time
 
-from probes import _tunnel, _Progress
+from probes import _tunnel, _Progress, certificate_detail, tls_context, tls_detail, TLSSetupError
 
 SITES = {"Gemini": "gemini.google.com", "ChatGPT": "chatgpt.com",
          "GitHub": "api.github.com"}
@@ -78,9 +78,10 @@ async def _head(port, protocol, target, context):
 
 
 async def _check(port, protocol, labels, timeout):
-    # An explicit context ignores environment settings for TLS key logging.
-    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-    context.load_default_certs()
+    try:
+        context = tls_context()
+    except TLSSetupError as exc:
+        raise NetworkCheckError(str(exc)) from exc
 
     async def one(label):
         start = time.monotonic()
@@ -89,12 +90,12 @@ async def _check(port, protocol, labels, timeout):
             return label, code, round((time.monotonic() - start) * 1000), ""
         except TimeoutError:
             return label, None, None, "请求超时"
-        except ssl.SSLCertVerificationError:
-            return label, None, None, "证书验证失败"
-        except ssl.SSLError:
-            return label, None, None, "TLS 握手失败"
-        except (NetworkCheckError, OSError, ValueError, EOFError) as exc:
-            return label, None, None, str(exc) if isinstance(exc, NetworkCheckError) else "代理连接或握手失败"
+        except ssl.SSLCertVerificationError as exc:
+            return label, None, None, certificate_detail(exc)
+        except ssl.SSLError as exc:
+            return label, None, None, tls_detail(exc)
+        except NetworkCheckError as exc:
+            return label, None, None, str(exc)
         except Exception:
             # Do not expose raw remote errors, addresses or response headers.
             return label, None, None, "代理连接或握手失败"
