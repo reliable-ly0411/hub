@@ -1,5 +1,7 @@
 """Hidden Tk controller tests. No client, browser or network is touched."""
 import sys
+import json
+import tempfile
 import unittest
 from unittest.mock import patch
 from pathlib import Path
@@ -26,7 +28,10 @@ class DesktopTest(unittest.TestCase):
         profiles = [NS(id=str(i), name=f"N{i}", group=str(i%3), group_enabled=False,
                        protocol="VLESS", delay=23, error="", server="example.invalid", port=443)
                     for i in range(120)]
-        self.c = NS(path="", profiles=profiles, results={}, version=3, status="", done=0,
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.data = Path(temp.name)
+        self.c = NS(cache=NS(path=self.data / "results.sqlite3"), path="", profiles=profiles, results={}, version=3, status="", done=0,
                     total=0, busy=False, poll=lambda: None, linked=True, active_id="2",
                     link_status="connected", switching=False, can_undo=True,
                     render_gemini=False, activate=lambda k: calls.append(("active", k)),
@@ -99,6 +104,45 @@ class DesktopTest(unittest.TestCase):
         v.render.set(True)
         v.render_changed()
         self.assertTrue(self.c.render_gemini)
+
+    def test_theme_persists_without_resetting_widgets(self):
+        v = self.view
+        v.selected = {"3"}
+        v.current = "3"
+        v.details()
+        v.review()
+        v.offset = 20
+        body = v.body
+        settings = self.data / "ui.json"
+        columns = self.data / "column-widths.json"
+        columns.write_text('{"name": 300, "score": 0, "ignored": 12}')
+        for dark in (True, False):
+            v.dark.set(dark)
+            v.change_theme()
+            self.assertEqual(json.loads(settings.read_text()), {"dark": dark})
+            self.assertIs(v.body, body)
+            self.assertTrue(v.dialog.winfo_exists())
+            self.assertEqual(v.selected, {"3"})
+            self.assertEqual(v.offset, 20)
+            other = tk.Tk()
+            other.withdraw()
+            try:
+                restored = Desktop(other, self.c)
+                self.assertIs(restored.dark.get(), dark)
+                self.assertEqual(restored.body["bg"], v.body["bg"])
+                self.assertEqual(restored.column_widths, {"name": 300})
+            finally:
+                for task in other.tk.splitlist(other.tk.call("after", "info")):
+                    other.after_cancel(task)
+                other.destroy()
+
+    @patch("desktop.messagebox.showwarning")
+    def test_theme_save_error_is_visible(self, warning):
+        with patch("preferences.save", side_effect=PermissionError):
+            self.view.dark.set(True)
+            self.view.change_theme()
+        warning.assert_called_once()
+        self.assertTrue(self.view.dark.get())
 
     def test_refresh_theme_and_endpoint_filter(self):
         v = self.view

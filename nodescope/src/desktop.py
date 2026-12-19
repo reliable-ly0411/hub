@@ -1,5 +1,5 @@
 """Cross-platform NodeScope desktop. All controller calls run on Tk's event thread."""
-import json
+import preferences
 import tkinter as tk
 from collections import Counter
 from tkinter import ttk, filedialog, messagebox, font
@@ -8,10 +8,10 @@ from queue import SimpleQueue, Empty
 from threading import Thread
 
 from current_network import current_network, NetworkCheckError, summary as network_summary
-from tempfile import NamedTemporaryFile
 from pathlib import Path
 
-SITES = ("Gemini", "ChatGPT", "GitHub")
+from probes import SITES
+
 COLUMN_MIN = {"protocol": 62, "name": 86, "server": 102, "port": 55,
               "group": 82, "delay": 66, "score": 48, **dict.fromkeys(SITES, 111)}
 COLUMN_MAX = 1400
@@ -73,7 +73,7 @@ DARK = {INK: "#e5ecf7", SOFT: "#b3c2d6", EDGE: "#3c4859", WHITE: "#202633",
         "#eef2f7": "#313c49", "#edf3fa": "#2a3343", "#cbd9e7": "#475468",
         "#eaf0f6": "#303846", "#f1f7ff": "#263246", "#f9fbfd": "#232c39",
         "#74889d": "#9caec1", "#c7d5e2": "#536074", "#e5edf6": "#313e51",
-        "#d7eaff": "#294b73", "#d8eaff": "#1e456a"}
+        "#ffd8df": "#743449", "#d7eaff": "#294b73", "#d8eaff": "#1e456a"}
 
 
 class Desktop:
@@ -85,14 +85,17 @@ class Desktop:
         self.cols, self.column_drag = [], None
         self.full = 1
         cache_path = getattr(getattr(controller, "cache", None), "path", None)
-        self.column_file = Path(cache_path).with_name("column-widths.json") if cache_path else None
-        self.column_widths = self.load_column_widths()
+        self.data_dir = Path(cache_path).parent if cache_path else None
+        widths = self.load_setting("column-widths.json")
+        self.column_widths = {key: value for key, value in widths.items()
+                              if key in COLUMN_MIN and type(value) is int and COLUMN_MIN[key] <= value <= COLUMN_MAX}
+        self.preferences = self.load_setting("ui.json")
         self.current, self.dialog = None, None
         self.pending = self.debounce = None
         self.network_request = None
         self.profile_map = {}
         self.mac = root.tk.call("tk", "windowingsystem") == "aqua"
-        self.dark = tk.BooleanVar(root)
+        self.dark = tk.BooleanVar(root, self.preferences.get("dark") is True)
         self.address = tk.BooleanVar(root)
         self.render = tk.BooleanVar(root, getattr(controller, "render_gemini", False))
         self.strategy = tk.StringVar(root, "轮询")
@@ -111,7 +114,6 @@ class Desktop:
         w, h = min(sw - u(26), u(1220)), min(sh - u(105), u(805))
         root.geometry(f"{w}x{h}+{max(0,(sw-w)//2)}+{max(0,(sh-h)//3)}")
         root.minsize(min(w, u(910)), min(h, u(475)))
-        root.configure(bg=BACK)
         self.fonts = {}
         available = set(font.families(root))
         family = next((f for f in ("Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC",
@@ -125,40 +127,25 @@ class Desktop:
                                   ("tag", 12, "bold")):
             self.fonts[key] = font.Font(root, family=family,
                                         size=-u(size), weight=weight)
-        self.initialize_view()
+        self.configure_styles()
+        self.actions = []
+        self.build()
+        self.refresh()
         root.after(150, self.tick)
 
-    def load_column_widths(self):
-        if self.column_file:
-            try:
-                raw = json.loads(self.column_file.read_text(encoding="utf-8"))
-                return {key: value for key, value in raw.items()
-                        if key in COLUMN_MIN and type(value) is int and COLUMN_MIN[key] <= value <= COLUMN_MAX}
-            except (OSError, ValueError, AttributeError):
-                pass
-        return {}
+    def load_setting(self, name):
+        return preferences.load(self.data_dir / name) if self.data_dir else {}
 
-    def save_column_widths(self):
-        if not self.column_file:
+    def save_setting(self, name, value):
+        if not self.data_dir:
             return
-        temp = None
         try:
-            self.column_file.parent.mkdir(parents=True, exist_ok=True)
-            with NamedTemporaryFile(mode="w", encoding="utf-8", dir=self.column_file.parent,
-                                    prefix=".column-widths-", delete=False) as handle:
-                temp = Path(handle.name)
-                json.dump(self.column_widths, handle)
-            temp.replace(self.column_file)
+            preferences.save(self.data_dir / name, value)
         except OSError:
-            pass
-        finally:
-            if temp is not None:
-                try:
-                    temp.unlink(missing_ok=True)
-                except OSError:
-                    pass
+            messagebox.showwarning("界面设置", f"本次更改已生效，但无法保存 {name}。请检查数据目录写入权限。",
+                                   parent=self.root)
 
-    def initialize_view(self):
+    def configure_styles(self):
         root, u = self.root, self.u
         root.configure(bg=self.color(BACK))
         style = ttk.Style(root)
@@ -174,22 +161,44 @@ class Desktop:
         style.configure("TScrollbar", background=c("#c7d5e2"), troughcolor=c(BACK),
                         borderwidth=0, arrowsize=u(13))
         root.option_add("*TCombobox*Listbox.font", self.fonts["small"])
-        self.actions = []
-        self.build()
-        self.refresh()
+        for opt, color in (("background", WHITE), ("foreground", INK),
+                           ("selectBackground", BLUE), ("selectForeground", WHITE)):
+            root.option_add(f"*TCombobox*Listbox.{opt}", c(color))
 
     def color(self, value):
         return DARK.get(value, value) if self.dark.get() else value
 
     def change_theme(self):
-        if self.dialog is not None and self.dialog.winfo_exists():
-            self.dialog.destroy()
-        self.search.trace_remove("write", self.search_trace)
-        for child in self.frames:
-            child.destroy()
-        self.group_values = None
-        self.initialize_view()
+        self.preferences["dark"] = self.dark.get()
+        self.save_setting("ui.json", self.preferences)
+        self.configure_styles()
+        # 原地更新经典 Tk 控件，不销毁正在操作的输入框、详情与选择快照。
+        palette = DARK if self.dark.get() else {dark: light for light, dark in DARK.items()}
 
+        def repaint(parent):
+            for child in parent.winfo_children():
+                if isinstance(child, ttk.Combobox):
+                    # 已经弹出过的下拉列表在 Tcl 侧缓存颜色。
+                    popup = f"{child}.popdown.f.l"
+                    if child.tk.call("winfo", "exists", popup):
+                        child.tk.call(popup, "configure", "-background", self.color(WHITE),
+                                      "-foreground", self.color(INK), "-selectbackground", self.color(BLUE),
+                                      "-selectforeground", self.color(WHITE))
+                elif not isinstance(child, ttk.Widget):
+                    options = ("background", "foreground", "activebackground", "activeforeground",
+                               "selectcolor", "highlightbackground", "insertbackground")
+                    keys = child.keys()
+                    changes = {k: palette[v] for k in options if k in keys
+                               and (v := str(child[k])) in palette}
+                    if changes:
+                        child.configure(**changes)
+                repaint(child)
+
+        repaint(self.root)
+        if self.dialog is not None and self.dialog.winfo_exists():
+            self.info.tag_configure("sub", foreground=self.color(SOFT))
+            self.info.content = None
+        self.refresh()
 
     def u(self, size):
         return round(self.scale * size)
@@ -203,18 +212,23 @@ class Desktop:
             "main": (BLUE, WHITE, "#084ead"), "soft": (PALE, BLUE, "#d7eaff"),
             "plain": (parent["bg"], SOFT, "#e5edf6"), "danger": ("#fce8ed", BAD, "#ffd8df")
         }[kind]
-        bg, fg, active = map(self.color, (bg, fg, active))
+        fg = self.color(fg)
         if kind == "main":
-            bg, fg = "#1266ba", "#ffffff"
+            bg, fg = "#1266ba", "#fff"
         if self.mac:
             fg = self.color(INK)
         b = tk.Button(parent, text=text, font=self.fonts["small"], relief="flat",
-                      bd=0, bg=bg, fg=fg, activeforeground=fg, activebackground=active,
+                      bd=0, bg=self.color(bg), fg=fg, activeforeground=fg, activebackground=self.color(active),
                       disabledforeground="#8395a9", cursor="hand2", command=command,
                       padx=self.u(7), pady=self.u(4), highlightthickness=0)
         b.pack(side=side, padx=self.u(2))
-        b.bind("<Enter>", lambda e: b.configure(bg=active) if b["state"] != "disabled" else None)
-        b.bind("<Leave>", lambda e: b.configure(bg=bg) if b["state"] != "disabled" else None)
+        def hover(inside):
+            if b["state"] != "disabled":
+                normal = parent["bg"] if kind == "plain" else self.color(bg)
+                b.configure(bg=self.color(active) if inside else normal)
+
+        b.bind("<Enter>", lambda e: hover(True))
+        b.bind("<Leave>", lambda e: hover(False))
         if lock:
             self.actions.append(b)
         return b
@@ -318,7 +332,7 @@ class Desktop:
         clear.bind("<Button-1>", lambda e: self.search.set(""))
         root.bind("<Control-f>", lambda e: (search.focus_set(), search.selection_range(0, "end")))
         search.bind("<Escape>", lambda e: self.search.set(""))
-        self.search_trace = self.search.trace_add("write", self.search_changed)
+        self.search.trace_add("write", self.search_changed)
         self.groups = ttk.Combobox(bar, state="readonly", textvariable=self.group,
                                    font=self.fonts["small"], width=14)
         self.groups.pack(side="left", padx=u(10))
@@ -966,7 +980,7 @@ class Desktop:
             self.header_drag(event)
             self.column_drag = None
             if self.column_widths.get(key) != initial:
-                self.save_column_widths()
+                self.save_setting("column-widths.json", self.column_widths)
             self.header_motion(event)
         return "break"
 
@@ -975,7 +989,7 @@ class Desktop:
         if edge:
             self.column_drag = None
             if self.column_widths.pop(edge[0], None) is not None:
-                self.save_column_widths()
+                self.save_setting("column-widths.json", self.column_widths)
                 self.schedule()
             return "break"
         return self.header_click(event)
