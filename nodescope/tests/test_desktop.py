@@ -105,6 +105,34 @@ class DesktopTest(unittest.TestCase):
         v.render_changed()
         self.assertTrue(self.c.render_gemini)
 
+    def test_resize_reset_and_compact_options(self):
+        v = self.view
+        v.resize(NS(widget=self.root, height=v.u(560)))
+        self.assertFalse(v.options_panel.winfo_manager())
+        v.settings_btn.invoke()
+        self.assertTrue(v.options_panel.winfo_manager())
+        v.resize(NS(widget=self.root, height=v.u(540)))
+        self.assertTrue(v.options_panel.winfo_manager())
+        x, w, _ = next(col for col in v.cols if col[2] == "name")
+        v.header_click(NS(x=x+w, x_root=x+w))
+        v.header_release(NS(x=x+w+300, x_root=x+w+300))
+        v.draw()
+        path = self.data / "column-widths.json"
+        self.assertEqual(json.loads(path.read_text()), {"name": round((w+300)/v.scale)})
+        self.assertGreater(v.full, v.body.winfo_width())
+        x, w, _ = next(col for col in v.cols if col[2] == "name")
+        v.header_reset(NS(x=x+w))
+        self.assertEqual(json.loads(path.read_text()), {})
+        self.assertIsNone(v.sort_key)
+
+    def test_network_check_locks_keyboard_actions(self):
+        v = self.view
+        v.selected = {"1"}
+        v.network_request = object()
+        v.activate()
+        v.undo()
+        self.assertFalse(self.calls)
+
     def test_theme_persists_without_resetting_widgets(self):
         v = self.view
         v.selected = {"3"}

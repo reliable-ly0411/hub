@@ -11,10 +11,8 @@ from current_network import current_network, NetworkCheckError, summary as netwo
 from pathlib import Path
 
 from probes import SITES
+from table_layout import CHECK_WIDTH, COLUMN_MIN, COLUMN_MAX, columns
 
-COLUMN_MIN = {"protocol": 62, "name": 86, "server": 102, "port": 55,
-              "group": 82, "delay": 66, "score": 48, **dict.fromkeys(SITES, 111)}
-COLUMN_MAX = 1400
 INK, SOFT, EDGE, WHITE = "#142c45", "#526980", "#dce5ee", "#ffffff"
 BLUE, PALE, BACK = "#1163cf", "#e9f2ff", "#f3f6fa"
 GOOD, WARN, BAD = "#00755e", "#995200", "#b72e47"
@@ -108,12 +106,14 @@ class Desktop:
         self.sites = {s: tk.BooleanVar(root, True) for s in SITES}
         self.threads, self.timeout = tk.StringVar(root, "2"), tk.StringVar(root, "16")
         sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
-        self.scale = max(.86, min(1 if self.mac else root.winfo_fpixels("1i") / 96, sw / 1020, sh / 675))
+        self.scale = max(.86, min(1 if self.mac else root.winfo_fpixels("1i") / 96, sw / 940, sh / 630))
         u = self.u
         root.title("NodeScope 2.0.0-beta.2  ·  v2rayN 节点预检")
-        w, h = min(sw - u(26), u(1220)), min(sh - u(105), u(805))
+        w, h = min(sw - u(26), u(1220)), min(sh - u(86), u(805))
         root.geometry(f"{w}x{h}+{max(0,(sw-w)//2)}+{max(0,(sh-h)//3)}")
-        root.minsize(min(w, u(910)), min(h, u(475)))
+        root.minsize(min(w, u(850)), min(h, u(450)))
+        self.options_visible = None
+        self.compact = h < u(650)
         self.fonts = {}
         available = set(font.families(root))
         family = next((f for f in ("Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC",
@@ -222,6 +222,7 @@ class Desktop:
                       disabledforeground="#8395a9", cursor="hand2", command=command,
                       padx=self.u(7), pady=self.u(4), highlightthickness=0)
         b.pack(side=side, padx=self.u(2))
+
         def hover(inside):
             if b["state"] != "disabled":
                 normal = parent["bg"] if kind == "plain" else self.color(bg)
@@ -252,17 +253,17 @@ class Desktop:
         top = panel(WHITE, padx=u(6), pady=u(4))
         top.pack(fill="x")
         # Pack the fixed action before the status, so long messages cannot hide it.
-        self.connect_btn = self.button(top, "启动联动版", self.connect, "main", "right")
+        self.connect_btn = self.button(top, "启动联动版", self.connect, "soft", "right")
         self.label(top, "NodeScope", "bold", BLUE).pack(side="left", padx=u(6))
-        self.button(top, "▤ 目录", self.choose_dir, "plain", lock=True)
-        self.button(top, "↻ 重读", lambda: self.call(self.c.reload, self.c.path), "plain", lock=True)
+        self.button(top, "目录", self.choose_dir, "plain", lock=True)
+        self.button(top, "重读", lambda: self.call(self.c.reload, self.c.path), "plain", lock=True)
         self.label(top, "│", "small", SOFT).pack(side="left")
-        self.activate_btn = self.button(top, "▶ 设为活动", self.activate, "soft")
-        self.balance_btn = self.button(top, "⇄ 负载均衡", self.balance, "soft")
+        self.activate_btn = self.button(top, "设为活动", self.activate, "soft")
+        self.balance_btn = self.button(top, "负载均衡", self.balance, "soft")
         self.strategy_box = ttk.Combobox(top, textvariable=self.strategy, state="readonly",
                                          values=list(STRATEGIES), width=8, font=self.fonts["small"])
         self.strategy_box.pack(side="left", padx=u(3))
-        self.undo_btn = self.button(top, "↶ 撤销", self.undo, "plain")
+        self.undo_btn = self.button(top, "撤销", self.undo, "plain")
         self.check(top, "暗色", self.dark, self.change_theme)
         self.link = self.label(top, "", "small", SOFT, width=1, cursor="hand2")
         self.link.bind("<Button-1>", lambda e: messagebox.showinfo(
@@ -270,7 +271,7 @@ class Desktop:
         self.link.pack(side="right", fill="x", expand=True, padx=u(6))
         notice = panel(BACK, padx=u(10), pady=u(2))
         notice.pack(fill="x")
-        self.label(notice, "检测不切换节点。切换、均衡或撤销会重载核心，TUN 可能短暂重连。", "small", WARN).pack(side="left")
+        self.label(notice, "检测不切换节点。切换、均衡或撤销会重载核心，TUN 可能重连。", "small", WARN).pack(side="left")
         self.path = self.label(notice, "", "small", SOFT, width=1)
         self.path.configure(anchor="e")
         self.path.pack(side="right", fill="x", expand=True)
@@ -279,29 +280,31 @@ class Desktop:
         controls.pack(fill="x")
         row = tk.Frame(controls, bg=c(WHITE))
         row.pack(fill="x")
-        self.main = self.button(row, "检测全部（跨组）", lambda: self.run("all"), "main", lock=True)
-        self.filtered = self.button(row, "检测筛选", lambda: self.run("filter"), lock=True)
-        self.picked = self.button(row, "检测选中", lambda: self.run("selected"), lock=True)
-        self.failed = self.button(row, "重测失败", lambda: self.run("failed"), "plain", lock=True)
+        self.main = self.button(row, "检测全部（跨组）", lambda: self.run("all"), "main")
+        self.filtered = self.button(row, "检测筛选", lambda: self.run("filter"))
+        self.picked = self.button(row, "检测选中", lambda: self.run("selected"))
+        self.failed = self.button(row, "重测失败", lambda: self.run("failed"), "plain")
         self.cancel = self.button(row, "取消检测", lambda: self.call(self.c.stop), "danger")
-        self.network_btn = self.button(row, "检测当前网络", self.check_current_network, "soft", lock=True)
-        self.button(row, "⇩ 导出筛选 CSV", self.export, "soft", "right")
-        opts = tk.Frame(controls, bg=c(WHITE))
-        opts.pack(fill="x", pady=(u(4), 0))
-        self.label(opts, "检测站点", "small", SOFT).pack(side="left", padx=u(4))
+        self.network_btn = self.button(row, "检测当前网络", self.check_current_network, "soft", "right")
+        self.settings_btn = self.button(row, "检测设置", self.toggle_options, "plain", "right")
+        opts = self.options_panel = tk.Frame(controls, bg=c(WHITE))
+        self.label(opts, "站点", "small", SOFT).pack(side="left", padx=u(4))
         self.options = [self.check(opts, s, v, self.update_actions) for s, v in self.sites.items()]
         for title, v, nums in (("并发", self.threads, range(1, 6)),
-                               ("超时（秒）", self.timeout, range(4, 21))):
+                               ("超时秒数", self.timeout, range(4, 21))):
             self.label(opts, title, "small", SOFT).pack(side="left", padx=(u(9), u(4)))
             box = ttk.Combobox(opts, width=3, textvariable=v, values=list(nums),
                                state="readonly", font=self.fonts["small"])
             box.pack(side="left")
             self.options.append(box)
-        self.options.append(self.check(opts, "失败重试 1 次", self.retry))
+        self.options.append(self.check(opts, "重试 1 次", self.retry))
         self.options.append(self.check(opts, "匿名浏览器复核 Gemini", self.render, self.render_changed))
+        self.show_options()
+        root.bind("<Configure>", self.resize)
         footer = panel(WHITE, padx=u(9), pady=u(4))
         footer.pack(side="bottom", fill="x")
-        self.progress = ttk.Progressbar(footer, length=u(145))
+        self.button(footer, "导出筛选 CSV", self.export, "plain", "right")
+        self.progress = ttk.Progressbar(footer, length=u(104))
         self.progress.pack(side="right", padx=(u(10), 0))
         self.count = self.label(footer, "", "small", BLUE)
         self.count.pack(side="right")
@@ -324,7 +327,7 @@ class Desktop:
         field = tk.Frame(bar, bg=c(WHITE), highlightthickness=1, highlightbackground=c(EDGE))
         field.pack(side="left")
         self.label(field, "搜索", "small", SOFT).pack(side="left", padx=u(7))
-        search = tk.Entry(field, textvariable=self.search, font=self.fonts["body"], width=15,
+        search = tk.Entry(field, textvariable=self.search, font=self.fonts["body"], width=12,
                           relief="flat", bg=c(WHITE), fg=c(INK), insertbackground=c(BLUE))
         search.pack(side="left", pady=u(5))
         clear = self.label(field, " × ", "body", SOFT, cursor="hand2")
@@ -334,15 +337,15 @@ class Desktop:
         search.bind("<Escape>", lambda e: self.search.set(""))
         self.search.trace_add("write", self.search_changed)
         self.groups = ttk.Combobox(bar, state="readonly", textvariable=self.group,
-                                   font=self.fonts["small"], width=14)
-        self.groups.pack(side="left", padx=u(10))
+                                   font=self.fonts["small"], width=12)
+        self.groups.pack(side="left", padx=u(6))
         self.groups.bind("<<ComboboxSelected>>", lambda e: self.select_group(self.groups.current()))
         self.categories = ttk.Combobox(bar, state="readonly", textvariable=self.category,
                                        values=list(CATEGORIES), font=self.fonts["small"], width=13)
         self.categories.pack(side="left", padx=(0, u(8)))
         self.categories.bind("<<ComboboxSelected>>", lambda e: self.filter_changed(False))
         self.check(bar, "三站预检通过", self.passed, lambda: self.filter_changed(True))
-        self.check(bar, "显示地址端口", self.address, self.schedule)
+        self.check(bar, "地址与端口", self.address, self.schedule)
         self.summary = self.label(bar, "", "small", GOOD)
         self.summary.pack(side="right")
         strip = panel(BACK)
@@ -409,6 +412,29 @@ class Desktop:
         for k, n in (("Prior", -1), ("Next", 1)):
             self.body.bind("<"+k+">", lambda e, d=n: self.scroll("scroll", d, "pages"))
 
+    def resize(self, event):
+        if event.widget is self.root:
+            compact = event.height < self.u(650)
+            if self.compact != compact:
+                self.compact = compact
+                self.show_options()
+
+    def toggle_options(self):
+        self.options_visible = not bool(self.options_panel.winfo_manager())
+        self.show_options()
+
+    def show_options(self):
+        # 小屏默认让出一行给列表，用户主动展开或收起后不再随窗口变化。
+        visible = not self.compact if self.options_visible is None else self.options_visible
+        if visible:
+            self.options_panel.pack(fill="x", pady=(self.u(4), 0))
+        else:
+            self.options_panel.pack_forget()
+        self.settings_btn.configure(text="收起设置" if visible else f"设置 · {len(self.enabled_sites())} 站")
+
+    def enabled_sites(self):
+        return [name for name, value in self.sites.items() if value.get()]
+
     def render_changed(self):
         self.c.render_gemini = self.render.get()
 
@@ -473,7 +499,7 @@ class Desktop:
                      ("active_id", "linked", "link_status", "switching", "can_undo"))
 
     def connect(self):
-        if self.c.busy or getattr(self.c, "linked", False) or getattr(self.c, "switching", False):
+        if self.busy() or getattr(self.c, "linked", False):
             return
         if not hasattr(self.c, "connect"):
             return
@@ -494,13 +520,16 @@ class Desktop:
                 return
             self.link_acknowledged = True
         # The nested native dialog can dispatch poll events before it returns.
-        if not self.c.busy and not getattr(self.c, "linked", False) and not getattr(self.c, "switching", False):
+        if not self.busy() and not getattr(self.c, "linked", False):
             self.call(self.c.connect)
+
+    def busy(self):
+        return self.c.busy or getattr(self.c, "switching", False) or self.network_request is not None
 
     def targets(self):
         if self.debounce:
             self.visible_ids()
-        if self.c.busy or getattr(self.c, "switching", False):
+        if self.busy():
             return []
         ids = [p.id for p in self.rows if p.id in self.selected]
         return ids if len(ids) == len(self.selected) else []
@@ -517,7 +546,7 @@ class Desktop:
             self.call(self.c.balance, ids, STRATEGIES[self.strategy.get()])
 
     def undo(self):
-        if getattr(self.c, "can_undo", False) and not getattr(self.c, "switching", False) and not self.c.busy:
+        if getattr(self.c, "can_undo", False) and not self.busy():
             self.call(self.c.undo)
 
     def context(self, event):
@@ -606,9 +635,9 @@ class Desktop:
             self.call(self.c.export, file, ids)
 
     def check_current_network(self):
-        if self.network_request is not None or self.c.busy or getattr(self.c, "switching", False):
+        if self.busy():
             return
-        labels = [key for key, enabled in self.sites.items() if enabled.get()]
+        labels = self.enabled_sites()
         if not labels:
             return
         path, timeout = self.c.path, int(self.timeout.get())
@@ -638,15 +667,15 @@ class Desktop:
         self.root.after(120, finish)
 
     def run(self, mode):
-        if self.network_request is not None:
+        if self.busy():
             return
         ids = self.visible_ids()
         if mode == "all":
             ids = list(self.profile_map)
         elif mode == "selected" or (mode == "failed" and self.selected):
             ids = [k for k in self.profile_map if k in self.selected]
-        sites = [k for k, v in self.sites.items() if v.get()]
-        if ids and sites and not self.c.busy:
+        sites = self.enabled_sites()
+        if ids and sites:
             self.call(self.c.start, ids, sites, int(self.threads.get()), int(self.timeout.get()),
                       self.retry.get(), mode == "failed")
 
@@ -702,7 +731,7 @@ class Desktop:
                         ("节点", "连接节点", "连接本机代理", "SOCKS5"))
                     for site, st in zip(SITES, states))):
                 matching.append(p)
-        self.summary.configure(text=f"三站预检通过  {len(good)} / {len(pool)}")
+        self.summary.configure(text=f"三站通过  {len(good)} / {len(pool)}")
         self.rows = good if passed else matching
         if self.sort_key:
             key = self.sort_key
@@ -737,8 +766,8 @@ class Desktop:
         self.update_detail()
 
     def update_actions(self):
-        busy = self.c.busy or getattr(self.c, "switching", False) or self.network_request is not None
-        ready = not busy and any(v.get() for v in self.sites.values())
+        busy = self.busy()
+        ready = not busy and bool(self.enabled_sites())
         self.picked.configure(text=f"检测选中 ({len(self.selected)})")
         self.filtered.configure(text=f"检测筛选 ({len(self.rows)})")
         self.failed.configure(text="重测选中失败项" if self.selected else "重测筛选失败项")
@@ -760,9 +789,6 @@ class Desktop:
         hidden = len(self.selected) - self.visible_selected
         self.review_btn.configure(text=f"已选 {len(self.selected)} 个" + ("  ▾" if self.selected else ""),
                                   state="normal" if self.selected else "disabled")
-        note = ""
-        if hidden:
-            note += f"含筛选外 {hidden} 个"
         self.activate_btn.configure(state="normal" if not busy and not hidden and
                                     self.visible_selected == 1 else "disabled")
         self.balance_btn.configure(state="normal" if not busy and not hidden and
@@ -780,14 +806,14 @@ class Desktop:
                             ("v2rayN 已连接" if linked else "v2rayN 未连接"),
                             fg=self.color(GOOD if linked else SOFT))
         if hidden:
-            note += "  请清空后重选，再切换或均衡"
+            note = f"含筛选外 {hidden} 个，请清空后重选，再切换或均衡"
         elif self.selected:
             names = [p.name or "未命名" for p in self.rows if p.id in self.selected]
-            note += "  " + self.fit("、".join(names[:4]), self.u(225), "small")
+            note = self.fit("、".join(names[:4]), self.u(225), "small")
             note += "…" if len(names) > 4 else ""
         else:
-            note += "表头右边缘拖动调宽、双击复位；下方滚动条或 Shift + 滚轮横移"
-        self.hint.configure(text=note + "   ·   免登录预检，未验证实际对话")
+            note = "拖动表头右边缘调宽，双击复位 · Shift + 滚轮横移"
+        self.hint.configure(text=note + "   ·   仅匿名预检")
 
     @lru_cache(maxsize=8192)
     def fit(self, text, width, key, from_end=False):
@@ -855,20 +881,8 @@ class Desktop:
         n = len(self.rows)
         self.offset = max(0, min(self.offset, n-self.page))
         self.vbar.set(self.offset/max(1,n), min(1, (self.offset+self.page)/max(1,n)))
-        base = u(968) + (u(234) if self.address.get() else 0)
-        auto_full = max(w, base)
-        extra = auto_full-base
-        widths = [u(38), u(101)+int(extra*.07), u(142)+int(extra*.42),
-                  u(99)+int(extra*.2), u(82)+int(extra*.04), u(62)+int(extra*.04)]
-        keys = [None, "protocol", "name", "group", "delay", "score", *SITES]
-        titles = ["", "类型", "别名", "订阅分组", "原延迟", "通过", *SITES]
-        if self.address.get():
-            keys[3:3], titles[3:3], widths[3:3] = ["server","port"], ["地址","端口"], [u(166),u(68)]
-        site_width, remainder = divmod(auto_full-sum(widths), len(SITES))
-        widths += [site_width + int(i < remainder) for i in range(len(SITES))]
-        widths = [u(self.column_widths[key]) if key in self.column_widths else cw
-                  for key, cw in zip(keys, widths)]
-        self.full = max(w, sum(widths))
+        layout = columns(w, self.scale, self.address.get(), self.column_widths)
+        self.full = max(w, sum(cw for _, _, cw in layout))
         self.left = max(0, min(self.left, self.full-w))
         if w < self.full:
             self.hbar.grid(row=2, column=0, sticky="ew")
@@ -879,7 +893,7 @@ class Desktop:
         b.delete("all")
         x = -self.left
         self.cols = []
-        for key, title, cw in zip(keys, titles, widths):
+        for key, title, cw in layout:
             self.cols.append((x, cw, key))
             if key is None:
                 self.box(h, x+cw//2, u(16), self.visible_selected > 0, self.visible_selected < n)
@@ -927,17 +941,21 @@ class Desktop:
                                 item.get("state") == "region" for item in (r.get("checks") or [])[1:]):
                             caption = "接口限区"
                             fg, bg = tone("region")
-                        b.create_rectangle(x+u(6), mid-u(11), x+u(70), mid+u(11),
+                        badge = self.fonts["tag"].measure(caption) + u(12)
+                        b.create_rectangle(x+u(4), mid-u(11), x+u(4)+badge, mid+u(11),
                                            fill=self.color(bg), outline="")
-                        self.write(b, x+u(38), mid, caption, "tag", fg, "center")
+                        self.write(b, x+u(4)+badge//2, mid, caption, "tag", fg, "center")
                         ms = r.get("ms")
-                        if ms is not None:
+                        if isinstance(ms, (int, float)):
+                            available = cw - badge - u(13)
                             value = f"{ms} ms"
+                            if ms >= 1000 and self.fonts["small"].measure(value) > available:
+                                value = f"{ms/1000:.1f} s"
                             region = r.get("region", "")
                             if region:
                                 full = f"{region}  {value}"
-                                value = full if self.fonts["small"].measure(full) <= cw-u(80) else region
-                            value = self.fit(value, cw-u(78), "small")
+                                value = full if self.fonts["small"].measure(full) <= available else region
+                            value = self.fit(value, available, "small")
                             self.write(b, x+cw-u(5), mid, value, "small", SOFT, "e")
                     else:
                         self.write(b, x+u(16), mid, "未检测", "small", "#74889d")
@@ -1080,7 +1098,7 @@ class Desktop:
             j = next((j for j, p in enumerate(self.rows) if p.id == self.anchor), i)
             self.selected.update(p.id for p in self.rows[min(i,j):max(i,j)+1])
         else:
-            if event.x+self.left < self.u(38) or event.state & (12 if self.mac else 4):
+            if event.x+self.left < self.u(CHECK_WIDTH) or event.state & (12 if self.mac else 4):
                 self.selected.symmetric_difference_update([k])
             else:
                 self.selected = {k}
@@ -1091,7 +1109,7 @@ class Desktop:
 
     def double_click(self, event):
         i = event.y//self.rh + self.offset
-        if i < len(self.rows) and event.x+self.left >= self.u(38):
+        if i < len(self.rows) and event.x+self.left >= self.u(CHECK_WIDTH):
             self.current = self.rows[i].id
             self.details()
 
