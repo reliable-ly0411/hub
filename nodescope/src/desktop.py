@@ -2,6 +2,7 @@
 import preferences
 import tkinter as tk
 from collections import Counter
+from dataclasses import dataclass
 from tkinter import ttk, filedialog, messagebox, font
 from functools import lru_cache
 from queue import SimpleQueue, Empty
@@ -74,12 +75,24 @@ DARK = {INK: "#e5ecf7", SOFT: "#b3c2d6", EDGE: "#3c4859", WHITE: "#202633",
         "#ffd8df": "#743449", "#d7eaff": "#294b73", "#d8eaff": "#1e456a"}
 
 
+@dataclass
+class Press:
+    x: int
+    y: int
+    state: int
+    top: int
+    left: int
+    key: str | None
+    double: bool
+    axis: str = ""
+
+
 class Desktop:
     def __init__(self, root, controller):
         self.root, self.c = root, controller
         self.selected, self.rows = set(), []
         self.sort_key, self.reverse, self.anchor = None, False, None
-        self.version, self.offset, self.left = None, 0, 0
+        self.version, self.top, self.left = None, 0, 0
         self.cols, self.column_drag = [], None
         self.full = 1
         cache_path = getattr(getattr(controller, "cache", None), "path", None)
@@ -319,9 +332,10 @@ class Desktop:
         self.tabs.pack(side="left", fill="x", expand=True)
         self.tabs.bind("<Configure>", lambda e: self.draw_tabs())
         self.tabs.bind("<Button-1>", self.use_tab)
-        self.tabs.bind("<MouseWheel>", lambda e: self.move_tabs(-1 if e.delta > 0 else 1))
-        for number, delta in ((4, -1), (5, 1)):
-            self.tabs.bind(f"<Button-{number}>", lambda e, d=delta: self.move_tabs(d))
+        self.tabs.bind("<MouseWheel>", lambda e: self.move_tabs(-1 if e.delta > 0 else 1) if e.delta else None)
+        if root.tk.call("tk", "windowingsystem") == "x11":
+            for number, delta in ((4, -1), (5, 1)):
+                self.tabs.bind(f"<Button-{number}>", lambda e, d=delta: self.move_tabs(d))
         bar = panel(WHITE, padx=u(7), pady=u(3))
         bar.pack(fill="x")
         field = tk.Frame(bar, bg=c(WHITE), highlightthickness=1, highlightbackground=c(EDGE))
@@ -374,33 +388,26 @@ class Desktop:
         self.head.bind("<B1-Motion>", self.header_drag)
         self.head.bind("<ButtonRelease-1>", self.header_release)
         self.head.bind("<Double-Button-1>", self.header_reset)
-        if root.tk.call("tk", "windowingsystem") == "x11":
-            # XWayland presents a primary touch as a pointer drag.
-            self.list_press = self.list_last_tap = None
-            self.body.bind("<Button-1>", self.list_pointer_down)
-            self.body.bind("<Double-Button-1>", lambda e: self.list_pointer_down(e, True))
-            self.body.bind("<B1-Motion>", self.list_pointer_move)
-            self.body.bind("<ButtonRelease-1>", self.list_pointer_up)
-        else:
-            self.body.bind("<Button-1>", self.click)
-            self.body.bind("<Double-Button-1>", self.double_click)
-        self.body.bind("<MouseWheel>", lambda e: self.scroll("scroll", -int(e.delta/120) or
-                       (-1 if e.delta > 0 else 1), "units"))
+        # Tk 将主触点映射为指针时，三端均在释放时提交选择。
+        self.list_press = self.list_last_tap = None
+        self.body.bind("<Button-1>", self.list_pointer_down)
+        self.body.bind("<Double-Button-1>", lambda e: self.list_pointer_down(e, True))
+        self.body.bind("<B1-Motion>", self.list_pointer_move)
+        self.body.bind("<ButtonRelease-1>", self.list_pointer_up)
         self.body.bind("<Control-a>", lambda e: self.select_visible(True))
         self.body.bind("<Return>", lambda e: self.activate())
         self.body.bind("<Button-3>", self.context)
-        self.body.bind("<Button-4>", lambda e: self.scroll("scroll", -1, "units"))
-        self.body.bind("<Button-5>", lambda e: self.scroll("scroll", 1, "units"))
         for target in (self.head, self.body):
-            target.bind("<Shift-MouseWheel>", self.horizontal_wheel)
-            target.bind("<Shift-Button-4>", lambda e: self.hscroll("scroll", -1, "units"))
-            target.bind("<Shift-Button-5>", lambda e: self.hscroll("scroll", 1, "units"))
-            # Some X11 input drivers expose horizontal touchpad scrolling as buttons 6/7.
-            for button, direction in ((6, -1), (7, 1)):
-                try:
-                    target.bind(f"<Button-{button}>", lambda e, d=direction: self.hscroll("scroll", d, "units"))
-                except tk.TclError:
-                    pass
+            target.bind("<MouseWheel>", self.wheel)
+            target.bind("<Shift-MouseWheel>", lambda e: self.wheel(e, horizontal=True))
+            if root.tk.call("tk", "windowingsystem") == "x11":
+                for button, delta in ((4, 120), (5, -120)):
+                    target.bind(f"<Button-{button}>", lambda e, d=delta: self.wheel(e, delta=d))
+                    target.bind(f"<Shift-Button-{button}>", lambda e, d=delta: self.wheel(e, True, d))
+                    try:  # 部分 X11 Tk 版本只支持 1–5 号按钮。
+                        target.bind(f"<Button-{button+2}>", lambda e, d=delta: self.wheel(e, True, d))
+                    except tk.TclError:
+                        pass
         self.body.bind("<Left>", lambda e: self.hscroll("scroll", -1, "units"))
         self.body.bind("<Right>", lambda e: self.hscroll("scroll", 1, "units"))
         if self.mac:
@@ -550,8 +557,9 @@ class Desktop:
             self.call(self.c.undo)
 
     def context(self, event):
-        i = event.y//self.rh+self.offset
-        if i >= len(self.rows):
+        self.list_press = self.list_last_tap = None
+        i = self.row_at(event.y)
+        if not 0 <= i < len(self.rows):
             return "break"
         self.current = self.rows[i].id
         if self.current not in self.selected:
@@ -757,7 +765,8 @@ class Desktop:
         if reset:
             self.offset = 0
         elif old is not None:
-            self.offset = next((i for i, p in enumerate(self.rows) if p.id == old), self.offset)
+            row = next((i for i, p in enumerate(self.rows) if p.id == old), self.offset)
+            self.top = row * self.rh + self.top % self.rh
         self.status.configure(text=c.status or "就绪  ·  请选择站点和检测范围")
         self.count.configure(text=f"{c.done} / {c.total}" if c.total else f"共 {len(c.profiles)} 个节点")
         self.progress.configure(maximum=max(1, c.total), value=c.done)
@@ -835,29 +844,48 @@ class Desktop:
         if not self.pending:
             self.pending = self.root.after_idle(self.draw)
 
+    @property
+    def offset(self):
+        return self.top // self.rh
+
+    @offset.setter
+    def offset(self, row):
+        self.top = row * self.rh
+
+    def row_at(self, y):
+        return (self.top + y) // self.rh
+
+    def move_view(self, *, top=None, left=None):
+        self.list_last_tap = None
+        if top is not None:
+            self.top = max(0, min(top, len(self.rows)*self.rh - self.body.winfo_height()))
+        if left is not None:
+            self.left = max(0, min(left, self.full - self.body.winfo_width()))
+        self.schedule()
+        return "break"
+
     def scroll(self, action, value, unit=None):
         if action == "moveto":
-            self.offset = round(float(value)*len(self.rows))
-        else:
-            self.offset += int(value)*(max(1, self.page-1) if unit == "pages" else 3)
-        self.offset = max(0, min(self.offset, len(self.rows)-self.page))
-        self.schedule()
+            return self.move_view(top=round(float(value) * len(self.rows) * self.rh))
+        step = max(self.rh, self.body.winfo_height()-self.rh) if unit == "pages" else self.rh
+        return self.move_view(top=self.top + int(value)*step)
 
     def hscroll(self, action, value, unit=None):
-        view = self.body.winfo_width()
         if action == "moveto":
-            left = round(float(value)*self.full)
-        else:
-            step = max(1, view-self.u(36)) if unit == "pages" else self.u(32)
-            left = self.left + int(value)*step
-        self.left = max(0, min(left, self.full-view))
-        self.schedule()
-        return "break"
+            return self.move_view(left=round(float(value) * self.full))
+        step = max(1, self.body.winfo_width()-self.u(36)) if unit == "pages" else self.u(32)
+        return self.move_view(left=self.left + int(value)*step)
 
-    def horizontal_wheel(self, event):
-        if event.delta:
-            return self.hscroll("scroll", -int(event.delta/120) or (-1 if event.delta > 0 else 1), "units")
-        return "break"
+    def wheel(self, event, horizontal=False, delta=None):
+        delta = event.delta if delta is None else delta
+        if not delta:
+            return "break"
+        # Win32/X11 一格 120 对应两行，精细滚轮保留小增量。Aqua 直接报告小步数。
+        unit = self.u(12) if self.mac else self.rh * 2 / 120
+        pixels = max(1, round(abs(delta) * unit)) * (-1 if delta > 0 else 1)
+        if horizontal:
+            return self.move_view(left=self.left + pixels)
+        return self.move_view(top=self.top + pixels)
 
     def box(self, cn, x, y, checked, partial=False):
         d, u = self.u(7), self.u
@@ -879,8 +907,9 @@ class Desktop:
         w, ht = b.winfo_width(), b.winfo_height()
         self.page = max(1, ht//self.rh)
         n = len(self.rows)
-        self.offset = max(0, min(self.offset, n-self.page))
-        self.vbar.set(self.offset/max(1,n), min(1, (self.offset+self.page)/max(1,n)))
+        height = max(1, n*self.rh)
+        self.top = max(0, min(self.top, height-ht))
+        self.vbar.set(self.top/height, min(1, (self.top+ht)/height))
         layout = columns(w, self.scale, self.address.get(), self.column_widths)
         self.full = max(w, sum(cw for _, _, cw in layout))
         self.left = max(0, min(self.left, self.full-w))
@@ -910,11 +939,12 @@ class Desktop:
             self.write(b, w//2, ht//2-u(15), msg, "bold", INK, "center")
             self.write(b, w//2, ht//2+u(15), "请调整搜索或筛选条件" if self.profile_map else
                        "请在左上角选择 v2rayN 安装目录，再重新读取", "small", SOFT, "center")
-        for i, p in enumerate(self.rows[self.offset:self.offset+self.page+1]):
-            y, mid = self.rh*i, self.rh*i+self.rh//2
+        for i, p in enumerate(self.rows[self.offset:self.offset+self.page+2]):
+            y = self.rh*i - self.top % self.rh
+            mid = y + self.rh//2
             checked = p.id in self.selected
             active = p.id == getattr(self.c, "active_id", None)
-            if checked or active or i%2:
+            if checked or active or (i+self.offset)%2:
                 bg = "#d8eaff" if active else PALE if checked else "#f9fbfd"
                 b.create_rectangle(0, y, w, y+self.rh, outline="", fill=self.color(bg))
             if active:
@@ -1045,51 +1075,47 @@ class Desktop:
         self.schedule()
 
     def list_pointer_down(self, event, double=False):
-        self.list_press = (event.x, event.y, event.y_root, self.offset, False, double, event.state)
+        i = self.row_at(event.y)
+        key = self.rows[i].id if 0 <= i < len(self.rows) else None
+        self.list_press = Press(event.x, event.y, event.state, self.top, self.left, key, double)
 
     def list_pointer_move(self, event):
-        if self.list_press is None:
+        press = self.list_press
+        if press is None:
             return
-        x, y, start, offset, dragging, double, state = self.list_press
-        delta = start - event.y_root
-        threshold = max(6, self.u(8))
-        if not dragging and abs(delta) < threshold:
-            return
-        self.list_press = (x, y, start, offset, True, double, state)
-        self.list_last_tap = None
-        step = 0 if abs(delta) < threshold else 1 + (abs(delta)-threshold)//self.rh
-        target = offset + (step if delta >= 0 else -step)
-        target = max(0, min(target, len(self.rows)-self.page))
-        if target != self.offset:
-            self.offset = target
-            self.schedule()
-        return "break"
+        dx, dy = press.x - event.x, press.y - event.y
+        if not press.axis:
+            # 8 个逻辑像素内视为轻点抖动。越过阈值后锁定方向，即使滑回起点也不选行。
+            if max(abs(dx), abs(dy)) < self.u(8):
+                return
+            press.axis = "y" if abs(dy) >= abs(dx) else "x"
+        if press.axis == "y":
+            return self.move_view(top=press.top + dy)
+        return self.move_view(left=press.left + dx)
 
     def list_pointer_up(self, event):
-        if self.list_press is None:
+        press = self.list_press
+        if press is None:
             return
         self.list_pointer_move(event)
-        x, y, _, _, dragging, double, state = self.list_press
         self.list_press = None
-        index = y//self.rh + self.offset
-        if dragging or not (0 <= index < len(self.rows) and
-                            0 <= event.x < self.body.winfo_width() and
-                            0 <= event.y < self.body.winfo_height()):
+        i = self.row_at(press.y)
+        if (press.axis or press.top != self.top or press.left != self.left
+                or not 0 <= event.x < self.body.winfo_width()
+                or not 0 <= event.y < self.body.winfo_height()
+                or not 0 <= i < len(self.rows) or self.rows[i].id != press.key):
             self.list_last_tap = None
-            return "break"
-        event.x, event.y, event.state = x, y, state
-        key = self.rows[index].id
-        if double and key == self.list_last_tap:
+        elif press.double and press.key == self.list_last_tap:
             self.list_last_tap = None
-            self.double_click(event)
+            self.double_click(press)
         else:
-            self.list_last_tap = key
-            self.click(event)
+            self.list_last_tap = press.key
+            self.click(press)
         return "break"
 
     def click(self, event):
-        i = event.y//self.rh + self.offset
-        if i >= len(self.rows):
+        i = self.row_at(event.y)
+        if not 0 <= i < len(self.rows):
             return
         self.body.focus_set()
         k = self.rows[i].id
@@ -1108,8 +1134,8 @@ class Desktop:
         self.update_detail()
 
     def double_click(self, event):
-        i = event.y//self.rh + self.offset
-        if i < len(self.rows) and event.x+self.left >= self.u(CHECK_WIDTH):
+        i = self.row_at(event.y)
+        if 0 <= i < len(self.rows) and event.x+self.left >= self.u(CHECK_WIDTH):
             self.current = self.rows[i].id
             self.details()
 
