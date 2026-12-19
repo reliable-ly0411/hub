@@ -1,0 +1,3 @@
+# 脚本必须能由 POSIX shell 直接执行。保留已有桌面模块的 CRLF，继续检查行尾空格。
+NodeScope.command text eol=lf
+src/desktop.py whitespace=trailing-space,space-before-tab,cr-at-eol

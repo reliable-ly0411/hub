@@ -1,5 +1,7 @@
 """Hidden Tk controller tests. No client, browser or network is touched."""
 import sys
+import json
+import tempfile
 import unittest
 from unittest.mock import patch
 from pathlib import Path
@@ -26,7 +28,10 @@ class DesktopTest(unittest.TestCase):
         profiles = [NS(id=str(i), name=f"N{i}", group=str(i%3), group_enabled=False,
                        protocol="VLESS", delay=23, error="", server="example.invalid", port=443)
                     for i in range(120)]
-        self.c = NS(path="", profiles=profiles, results={}, version=3, status="", done=0,
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.data = Path(temp.name)
+        self.c = NS(cache=NS(path=self.data / "results.sqlite3"), path="", profiles=profiles, results={}, version=3, status="", done=0,
                     total=0, busy=False, poll=lambda: None, linked=True, active_id="2",
                     link_status="connected", switching=False, can_undo=True,
                     render_gemini=False, activate=lambda k: calls.append(("active", k)),
@@ -99,6 +104,153 @@ class DesktopTest(unittest.TestCase):
         v.render.set(True)
         v.render_changed()
         self.assertTrue(self.c.render_gemini)
+
+    def test_drag_lock_and_release(self):
+        v = self.view
+        v.selected = {"10"}
+        start = NS(x=160, y=145, state=0)
+        v.list_pointer_down(start)
+        v.list_pointer_move(NS(x=164, y=120))
+        self.assertEqual(v.top, 25)
+        v.list_pointer_up(start)
+        self.assertEqual(v.top, 0)
+        self.assertEqual(v.selected, {"10"})
+        for wide in (False, True):
+            v.full = v.body.winfo_width() + (200 if wide else 0)
+            v.list_pointer_down(start)
+            v.list_pointer_up(NS(x=55, y=140))
+            self.assertEqual(v.selected, {"10"})
+            self.assertEqual(v.left, 105 if wide else 0)
+        v.list_pointer_down(start)
+        v.list_pointer_up(NS(x=140, y=-50))
+        self.assertEqual(v.top, 195)
+        self.assertEqual(v.left, 105)
+        self.assertEqual(v.selected, {"10"})
+
+    @patch("desktop.Desktop.details")
+    def test_tap_double_and_selection(self, details):
+        v = self.view
+
+        def tap(row, x=120, double=False, state=0):
+            y = row*v.rh+3
+            v.list_pointer_down(NS(x=x, y=y, state=state), double)
+            v.list_pointer_up(NS(x=x+1, y=y+1))
+
+        tap(1)
+        tap(1, double=True)
+        details.assert_called_once()
+        tap(2, 10)
+        tap(2, 10, True)
+        self.assertEqual(v.selected, {"1", "2"})
+        tap(4, state=1)
+        self.assertEqual(v.selected, {"1", "2", "3", "4"})
+        tap(1, state=4)
+        self.assertEqual(v.selected, {"2", "3", "4"})
+        tap(2, double=True)
+        self.assertEqual(v.selected, {"2"})
+        details.assert_called_once()
+        self.assertFalse(self.calls)
+
+    def test_precision_wheel_and_hit_test(self):
+        v = self.view
+        v.mac = False
+        v.wheel(NS(delta=0))
+        self.assertEqual(v.top, 0)
+        v.wheel(NS(delta=-15))
+        self.assertGreater(v.top, 0)
+        self.assertLess(v.top, v.rh)
+        v.click(NS(x=150, y=v.rh-1, state=0))
+        self.assertEqual(v.selected, {"1"})
+        v.refresh()
+        v.draw()
+        self.assertEqual(v.row_at(v.rh-1), 1)
+        v.wheel(NS(delta=120))
+        self.assertEqual(v.top, 0)
+        v.wheel(NS(delta=-120))
+        self.assertEqual(v.offset, 2)
+        v.full += 500
+        v.wheel(NS(delta=-120), horizontal=True)
+        self.assertEqual(v.left, 2*v.rh)
+        v.mac = True
+        v.wheel(NS(delta=-1))
+        self.assertTrue(2*v.rh < v.top < 3*v.rh)
+        v.scroll("moveto", 1)
+        self.assertEqual(v.top, len(v.rows)*v.rh-v.body.winfo_height())
+
+    def test_release_after_reorder(self):
+        v = self.view
+        event = NS(x=120, y=5, state=0)
+        v.list_pointer_down(event)
+        v.rows.reverse()
+        v.list_pointer_up(event)
+        self.assertFalse(v.selected)
+
+    def test_resize_reset_and_compact_options(self):
+        v = self.view
+        v.resize(NS(widget=self.root, height=v.u(560)))
+        self.assertFalse(v.options_panel.winfo_manager())
+        v.settings_btn.invoke()
+        self.assertTrue(v.options_panel.winfo_manager())
+        v.resize(NS(widget=self.root, height=v.u(540)))
+        self.assertTrue(v.options_panel.winfo_manager())
+        x, w, _ = next(col for col in v.cols if col[2] == "name")
+        v.header_click(NS(x=x+w, x_root=x+w))
+        v.header_release(NS(x=x+w+300, x_root=x+w+300))
+        v.draw()
+        path = self.data / "column-widths.json"
+        self.assertEqual(json.loads(path.read_text()), {"name": round((w+300)/v.scale)})
+        self.assertGreater(v.full, v.body.winfo_width())
+        x, w, _ = next(col for col in v.cols if col[2] == "name")
+        v.header_reset(NS(x=x+w))
+        self.assertEqual(json.loads(path.read_text()), {})
+        self.assertIsNone(v.sort_key)
+
+    def test_network_check_locks_keyboard_actions(self):
+        v = self.view
+        v.selected = {"1"}
+        v.network_request = object()
+        v.activate()
+        v.undo()
+        self.assertFalse(self.calls)
+
+    def test_theme_persists_without_resetting_widgets(self):
+        v = self.view
+        v.selected = {"3"}
+        v.current = "3"
+        v.details()
+        v.review()
+        v.offset = 20
+        body = v.body
+        settings = self.data / "ui.json"
+        columns = self.data / "column-widths.json"
+        columns.write_text('{"name": 300, "score": 0, "ignored": 12}')
+        for dark in (True, False):
+            v.dark.set(dark)
+            v.change_theme()
+            self.assertEqual(json.loads(settings.read_text()), {"dark": dark})
+            self.assertIs(v.body, body)
+            self.assertTrue(v.dialog.winfo_exists())
+            self.assertEqual(v.selected, {"3"})
+            self.assertEqual(v.offset, 20)
+            other = tk.Tk()
+            other.withdraw()
+            try:
+                restored = Desktop(other, self.c)
+                self.assertIs(restored.dark.get(), dark)
+                self.assertEqual(restored.body["bg"], v.body["bg"])
+                self.assertEqual(restored.column_widths, {"name": 300})
+            finally:
+                for task in other.tk.splitlist(other.tk.call("after", "info")):
+                    other.after_cancel(task)
+                other.destroy()
+
+    @patch("desktop.messagebox.showwarning")
+    def test_theme_save_error_is_visible(self, warning):
+        with patch("preferences.save", side_effect=PermissionError):
+            self.view.dark.set(True)
+            self.view.change_theme()
+        warning.assert_called_once()
+        self.assertTrue(self.view.dark.get())
 
     def test_refresh_theme_and_endpoint_filter(self):
         v = self.view

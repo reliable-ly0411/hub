@@ -2,9 +2,12 @@ import asyncio
 import json
 from pathlib import Path
 import tempfile
+import ssl
+import sys
 import unittest
 from unittest.mock import patch
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from current_network import configured_proxy, current_network, NetworkCheckError, summary
 
 
@@ -46,6 +49,21 @@ class NetworkTests(unittest.TestCase):
         self.configuration([(10808, "socks")], [(10809, "mixed", "127.0.0.1")])
         with self.assertRaises(NetworkCheckError):
             configured_proxy(self.path)
+
+    def test_tls_diagnostics(self):
+        from probes import TLSSetupError
+        self.configuration([(10808, "socks")], [(10808, "mixed", "127.0.0.1")])
+        with patch("current_network.tls_context", side_effect=TLSSetupError("本机 TLS 初始化失败")), \
+                patch("current_network._head") as head:
+            with self.assertRaisesRegex(NetworkCheckError, "本机 TLS"):
+                current_network(self.path, ["Gemini"])
+            head.assert_not_called()
+        exc = ssl.SSLCertVerificationError("private.example")
+        exc.verify_code = 20
+        with patch("current_network._head", side_effect=exc):
+            message = summary(current_network(self.path, ["Gemini"]))
+            self.assertIn("verify_code=20", message)
+            self.assertNotIn("private", message)
 
     def test_use_only_fixed_hosts_and_distinguish_web_rejection(self):
         self.configuration([(10808, "socks")], [(10808, "mixed", "0.0.0.0")])

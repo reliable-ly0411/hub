@@ -1,20 +1,18 @@
 """Cross-platform NodeScope desktop. All controller calls run on Tk's event thread."""
-import json
 import tkinter as tk
 from collections import Counter
+from dataclasses import dataclass
 from tkinter import ttk, filedialog, messagebox, font
 from functools import lru_cache
+from pathlib import Path
 from queue import SimpleQueue, Empty
 from threading import Thread
 
+import preferences
 from current_network import current_network, NetworkCheckError, summary as network_summary
-from tempfile import NamedTemporaryFile
-from pathlib import Path
+from probes import SITES
+from table_layout import CHECK_WIDTH, COLUMN_MIN, COLUMN_MAX, columns
 
-SITES = ("Gemini", "ChatGPT", "GitHub")
-COLUMN_MIN = {"protocol": 62, "name": 86, "server": 102, "port": 55,
-              "group": 82, "delay": 66, "score": 48, **dict.fromkeys(SITES, 111)}
-COLUMN_MAX = 1400
 INK, SOFT, EDGE, WHITE = "#142c45", "#526980", "#dce5ee", "#ffffff"
 BLUE, PALE, BACK = "#1163cf", "#e9f2ff", "#f3f6fa"
 GOOD, WARN, BAD = "#00755e", "#995200", "#b72e47"
@@ -51,6 +49,16 @@ def delay_text(p):
     return "—" if delay is None else ("失败" if delay < 0 else f"{delay} ms")
 
 
+def result_heading(label, record):
+    fields = [label, LABELS.get(record.get("state", ""), "未知"), record.get("phase")]
+    if record.get("code"):
+        fields.append(f"HTTP {record['code']}")
+    if record.get("ms") is not None:
+        fields.append(f"{record['ms']} ms")
+    fields.append(record.get("at"))
+    return "  ·  ".join(str(value) for value in fields if value)
+
+
 def tone(state):
     if state == "ok":
         return GOOD, "#def6ed"
@@ -73,7 +81,19 @@ DARK = {INK: "#e5ecf7", SOFT: "#b3c2d6", EDGE: "#3c4859", WHITE: "#202633",
         "#eef2f7": "#313c49", "#edf3fa": "#2a3343", "#cbd9e7": "#475468",
         "#eaf0f6": "#303846", "#f1f7ff": "#263246", "#f9fbfd": "#232c39",
         "#74889d": "#9caec1", "#c7d5e2": "#536074", "#e5edf6": "#313e51",
-        "#d7eaff": "#294b73", "#d8eaff": "#1e456a"}
+        "#ffd8df": "#743449", "#d7eaff": "#294b73", "#d8eaff": "#1e456a"}
+
+
+@dataclass
+class Press:
+    x: int
+    y: int
+    state: int
+    top: int
+    left: int
+    key: str | None
+    double: bool
+    axis: str = ""
 
 
 class Desktop:
@@ -81,18 +101,22 @@ class Desktop:
         self.root, self.c = root, controller
         self.selected, self.rows = set(), []
         self.sort_key, self.reverse, self.anchor = None, False, None
-        self.version, self.offset, self.left = None, 0, 0
+        self.version, self.top, self.left = None, 0, 0
         self.cols, self.column_drag = [], None
         self.full = 1
         cache_path = getattr(getattr(controller, "cache", None), "path", None)
-        self.column_file = Path(cache_path).with_name("column-widths.json") if cache_path else None
-        self.column_widths = self.load_column_widths()
+        self.data_dir = Path(cache_path).parent if cache_path else None
+        widths = self.load_setting("column-widths.json")
+        self.column_widths = {key: value for key, value in widths.items()
+                              if key in COLUMN_MIN and type(value) is int and COLUMN_MIN[key] <= value <= COLUMN_MAX}
+        self.preferences = self.load_setting("ui.json")
         self.current, self.dialog = None, None
         self.pending = self.debounce = None
         self.network_request = None
         self.profile_map = {}
-        self.mac = root.tk.call("tk", "windowingsystem") == "aqua"
-        self.dark = tk.BooleanVar(root)
+        self.window_system = root.tk.call("tk", "windowingsystem")
+        self.mac = self.window_system == "aqua"
+        self.dark = tk.BooleanVar(root, self.preferences.get("dark") is True)
         self.address = tk.BooleanVar(root)
         self.render = tk.BooleanVar(root, getattr(controller, "render_gemini", False))
         self.strategy = tk.StringVar(root, "轮询")
@@ -105,13 +129,17 @@ class Desktop:
         self.sites = {s: tk.BooleanVar(root, True) for s in SITES}
         self.threads, self.timeout = tk.StringVar(root, "2"), tk.StringVar(root, "16")
         sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
-        self.scale = max(.86, min(1 if self.mac else root.winfo_fpixels("1i") / 96, sw / 1020, sh / 675))
+        self.scale = max(.86, min(1 if self.mac else root.winfo_fpixels("1i") / 96, sw / 940, sh / 630))
         u = self.u
-        root.title("NodeScope 2.0.0-beta.2  ·  v2rayN 节点预检")
-        w, h = min(sw - u(26), u(1220)), min(sh - u(105), u(805))
+        version = Path(__file__).with_name("VERSION")
+        if not version.is_file():
+            version = version.parent.parent / "VERSION"
+        root.title(f"NodeScope {version.read_text(encoding='utf-8').strip()}  ·  v2rayN 节点预检")
+        w, h = min(sw - u(26), u(1220)), min(sh - u(86), u(805))
         root.geometry(f"{w}x{h}+{max(0,(sw-w)//2)}+{max(0,(sh-h)//3)}")
-        root.minsize(min(w, u(910)), min(h, u(475)))
-        root.configure(bg=BACK)
+        root.minsize(min(w, u(850)), min(h, u(450)))
+        self.options_visible = None
+        self.compact = h < u(650)
         self.fonts = {}
         available = set(font.families(root))
         family = next((f for f in ("Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC",
@@ -125,40 +153,25 @@ class Desktop:
                                   ("tag", 12, "bold")):
             self.fonts[key] = font.Font(root, family=family,
                                         size=-u(size), weight=weight)
-        self.initialize_view()
+        self.configure_styles()
+        self.actions = []
+        self.build()
+        self.refresh()
         root.after(150, self.tick)
 
-    def load_column_widths(self):
-        if self.column_file:
-            try:
-                raw = json.loads(self.column_file.read_text(encoding="utf-8"))
-                return {key: value for key, value in raw.items()
-                        if key in COLUMN_MIN and type(value) is int and COLUMN_MIN[key] <= value <= COLUMN_MAX}
-            except (OSError, ValueError, AttributeError):
-                pass
-        return {}
+    def load_setting(self, name):
+        return preferences.load(self.data_dir / name) if self.data_dir else {}
 
-    def save_column_widths(self):
-        if not self.column_file:
+    def save_setting(self, name, value):
+        if not self.data_dir:
             return
-        temp = None
         try:
-            self.column_file.parent.mkdir(parents=True, exist_ok=True)
-            with NamedTemporaryFile(mode="w", encoding="utf-8", dir=self.column_file.parent,
-                                    prefix=".column-widths-", delete=False) as handle:
-                temp = Path(handle.name)
-                json.dump(self.column_widths, handle)
-            temp.replace(self.column_file)
+            preferences.save(self.data_dir / name, value)
         except OSError:
-            pass
-        finally:
-            if temp is not None:
-                try:
-                    temp.unlink(missing_ok=True)
-                except OSError:
-                    pass
+            messagebox.showwarning("界面设置", f"本次更改已生效，但无法保存 {name}。请检查数据目录写入权限。",
+                                   parent=self.root)
 
-    def initialize_view(self):
+    def configure_styles(self):
         root, u = self.root, self.u
         root.configure(bg=self.color(BACK))
         style = ttk.Style(root)
@@ -174,22 +187,44 @@ class Desktop:
         style.configure("TScrollbar", background=c("#c7d5e2"), troughcolor=c(BACK),
                         borderwidth=0, arrowsize=u(13))
         root.option_add("*TCombobox*Listbox.font", self.fonts["small"])
-        self.actions = []
-        self.build()
-        self.refresh()
+        for opt, color in (("background", WHITE), ("foreground", INK),
+                           ("selectBackground", BLUE), ("selectForeground", WHITE)):
+            root.option_add(f"*TCombobox*Listbox.{opt}", c(color))
 
     def color(self, value):
         return DARK.get(value, value) if self.dark.get() else value
 
     def change_theme(self):
-        if self.dialog is not None and self.dialog.winfo_exists():
-            self.dialog.destroy()
-        self.search.trace_remove("write", self.search_trace)
-        for child in self.frames:
-            child.destroy()
-        self.group_values = None
-        self.initialize_view()
+        self.preferences["dark"] = self.dark.get()
+        self.save_setting("ui.json", self.preferences)
+        self.configure_styles()
+        # 原地更新经典 Tk 控件，不销毁正在操作的输入框、详情与选择快照。
+        palette = DARK if self.dark.get() else {dark: light for light, dark in DARK.items()}
 
+        def repaint(parent):
+            for child in parent.winfo_children():
+                if isinstance(child, ttk.Combobox):
+                    # 已经弹出过的下拉列表在 Tcl 侧缓存颜色。
+                    popup = f"{child}.popdown.f.l"
+                    if child.tk.call("winfo", "exists", popup):
+                        child.tk.call(popup, "configure", "-background", self.color(WHITE),
+                                      "-foreground", self.color(INK), "-selectbackground", self.color(BLUE),
+                                      "-selectforeground", self.color(WHITE))
+                elif not isinstance(child, ttk.Widget):
+                    options = ("background", "foreground", "activebackground", "activeforeground",
+                               "selectcolor", "highlightbackground", "insertbackground")
+                    keys = child.keys()
+                    changes = {k: palette[v] for k in options if k in keys
+                               and (v := str(child[k])) in palette}
+                    if changes:
+                        child.configure(**changes)
+                repaint(child)
+
+        repaint(self.root)
+        if self.dialog is not None and self.dialog.winfo_exists():
+            self.info.tag_configure("sub", foreground=self.color(SOFT))
+            self.info.content = None
+        self.refresh()
 
     def u(self, size):
         return round(self.scale * size)
@@ -203,18 +238,24 @@ class Desktop:
             "main": (BLUE, WHITE, "#084ead"), "soft": (PALE, BLUE, "#d7eaff"),
             "plain": (parent["bg"], SOFT, "#e5edf6"), "danger": ("#fce8ed", BAD, "#ffd8df")
         }[kind]
-        bg, fg, active = map(self.color, (bg, fg, active))
+        fg = self.color(fg)
         if kind == "main":
-            bg, fg = "#1266ba", "#ffffff"
+            bg, fg = "#1266ba", "#fff"
         if self.mac:
             fg = self.color(INK)
         b = tk.Button(parent, text=text, font=self.fonts["small"], relief="flat",
-                      bd=0, bg=bg, fg=fg, activeforeground=fg, activebackground=active,
+                      bd=0, bg=self.color(bg), fg=fg, activeforeground=fg, activebackground=self.color(active),
                       disabledforeground="#8395a9", cursor="hand2", command=command,
                       padx=self.u(7), pady=self.u(4), highlightthickness=0)
         b.pack(side=side, padx=self.u(2))
-        b.bind("<Enter>", lambda e: b.configure(bg=active) if b["state"] != "disabled" else None)
-        b.bind("<Leave>", lambda e: b.configure(bg=bg) if b["state"] != "disabled" else None)
+
+        def hover(inside):
+            if b["state"] != "disabled":
+                normal = parent["bg"] if kind == "plain" else self.color(bg)
+                b.configure(bg=self.color(active) if inside else normal)
+
+        b.bind("<Enter>", lambda e: hover(True))
+        b.bind("<Leave>", lambda e: hover(False))
         if lock:
             self.actions.append(b)
         return b
@@ -231,6 +272,7 @@ class Desktop:
         u, root = self.u, self.root
         c = self.color
         self.frames = []
+
         def panel(color, **kw):
             widget = tk.Frame(root, bg=c(color), **kw)
             self.frames.append(widget)
@@ -238,17 +280,17 @@ class Desktop:
         top = panel(WHITE, padx=u(6), pady=u(4))
         top.pack(fill="x")
         # Pack the fixed action before the status, so long messages cannot hide it.
-        self.connect_btn = self.button(top, "启动联动版", self.connect, "main", "right")
+        self.connect_btn = self.button(top, "启动联动版", self.connect, "soft", "right")
         self.label(top, "NodeScope", "bold", BLUE).pack(side="left", padx=u(6))
-        self.button(top, "▤ 目录", self.choose_dir, "plain", lock=True)
-        self.button(top, "↻ 重读", lambda: self.call(self.c.reload, self.c.path), "plain", lock=True)
+        self.button(top, "目录", self.choose_dir, "plain", lock=True)
+        self.button(top, "重读", lambda: self.call(self.c.reload, self.c.path), "plain", lock=True)
         self.label(top, "│", "small", SOFT).pack(side="left")
-        self.activate_btn = self.button(top, "▶ 设为活动", self.activate, "soft")
-        self.balance_btn = self.button(top, "⇄ 负载均衡", self.balance, "soft")
+        self.activate_btn = self.button(top, "设为活动", self.activate, "soft")
+        self.balance_btn = self.button(top, "负载均衡", self.balance, "soft")
         self.strategy_box = ttk.Combobox(top, textvariable=self.strategy, state="readonly",
                                          values=list(STRATEGIES), width=8, font=self.fonts["small"])
         self.strategy_box.pack(side="left", padx=u(3))
-        self.undo_btn = self.button(top, "↶ 撤销", self.undo, "plain")
+        self.undo_btn = self.button(top, "撤销", self.undo, "plain")
         self.check(top, "暗色", self.dark, self.change_theme)
         self.link = self.label(top, "", "small", SOFT, width=1, cursor="hand2")
         self.link.bind("<Button-1>", lambda e: messagebox.showinfo(
@@ -256,7 +298,7 @@ class Desktop:
         self.link.pack(side="right", fill="x", expand=True, padx=u(6))
         notice = panel(BACK, padx=u(10), pady=u(2))
         notice.pack(fill="x")
-        self.label(notice, "检测不切换节点。切换、均衡或撤销会重载核心，TUN 可能短暂重连。", "small", WARN).pack(side="left")
+        self.label(notice, "检测不切换节点。切换、均衡或撤销会重载核心，TUN 可能重连。", "small", WARN).pack(side="left")
         self.path = self.label(notice, "", "small", SOFT, width=1)
         self.path.configure(anchor="e")
         self.path.pack(side="right", fill="x", expand=True)
@@ -265,29 +307,31 @@ class Desktop:
         controls.pack(fill="x")
         row = tk.Frame(controls, bg=c(WHITE))
         row.pack(fill="x")
-        self.main = self.button(row, "检测全部（跨组）", lambda: self.run("all"), "main", lock=True)
-        self.filtered = self.button(row, "检测筛选", lambda: self.run("filter"), lock=True)
-        self.picked = self.button(row, "检测选中", lambda: self.run("selected"), lock=True)
-        self.failed = self.button(row, "重测失败", lambda: self.run("failed"), "plain", lock=True)
+        self.main = self.button(row, "检测全部（跨组）", lambda: self.run("all"), "main")
+        self.filtered = self.button(row, "检测筛选", lambda: self.run("filter"))
+        self.picked = self.button(row, "检测选中", lambda: self.run("selected"))
+        self.failed = self.button(row, "重测失败", lambda: self.run("failed"), "plain")
         self.cancel = self.button(row, "取消检测", lambda: self.call(self.c.stop), "danger")
-        self.network_btn = self.button(row, "检测当前网络", self.check_current_network, "soft", lock=True)
-        self.button(row, "⇩ 导出筛选 CSV", self.export, "soft", "right")
-        opts = tk.Frame(controls, bg=c(WHITE))
-        opts.pack(fill="x", pady=(u(4), 0))
-        self.label(opts, "检测站点", "small", SOFT).pack(side="left", padx=u(4))
+        self.network_btn = self.button(row, "检测当前网络", self.check_current_network, "soft", "right")
+        self.settings_btn = self.button(row, "检测设置", self.toggle_options, "plain", "right")
+        opts = self.options_panel = tk.Frame(controls, bg=c(WHITE))
+        self.label(opts, "站点", "small", SOFT).pack(side="left", padx=u(4))
         self.options = [self.check(opts, s, v, self.update_actions) for s, v in self.sites.items()]
         for title, v, nums in (("并发", self.threads, range(1, 6)),
-                               ("超时（秒）", self.timeout, range(4, 21))):
+                               ("超时秒数", self.timeout, range(4, 21))):
             self.label(opts, title, "small", SOFT).pack(side="left", padx=(u(9), u(4)))
             box = ttk.Combobox(opts, width=3, textvariable=v, values=list(nums),
                                state="readonly", font=self.fonts["small"])
             box.pack(side="left")
             self.options.append(box)
-        self.options.append(self.check(opts, "失败重试 1 次", self.retry))
+        self.options.append(self.check(opts, "重试 1 次", self.retry))
         self.options.append(self.check(opts, "匿名浏览器复核 Gemini", self.render, self.render_changed))
+        self.show_options()
+        root.bind("<Configure>", self.resize)
         footer = panel(WHITE, padx=u(9), pady=u(4))
         footer.pack(side="bottom", fill="x")
-        self.progress = ttk.Progressbar(footer, length=u(145))
+        self.button(footer, "导出筛选 CSV", self.export, "plain", "right")
+        self.progress = ttk.Progressbar(footer, length=u(104))
         self.progress.pack(side="right", padx=(u(10), 0))
         self.count = self.label(footer, "", "small", BLUE)
         self.count.pack(side="right")
@@ -302,15 +346,16 @@ class Desktop:
         self.tabs.pack(side="left", fill="x", expand=True)
         self.tabs.bind("<Configure>", lambda e: self.draw_tabs())
         self.tabs.bind("<Button-1>", self.use_tab)
-        self.tabs.bind("<MouseWheel>", lambda e: self.move_tabs(-1 if e.delta > 0 else 1))
-        for number, delta in ((4, -1), (5, 1)):
-            self.tabs.bind(f"<Button-{number}>", lambda e, d=delta: self.move_tabs(d))
+        self.tabs.bind("<MouseWheel>", lambda e: self.move_tabs(-1 if e.delta > 0 else 1) if e.delta else None)
+        if self.window_system == "x11":
+            for number, delta in ((4, -1), (5, 1)):
+                self.tabs.bind(f"<Button-{number}>", lambda e, d=delta: self.move_tabs(d))
         bar = panel(WHITE, padx=u(7), pady=u(3))
         bar.pack(fill="x")
         field = tk.Frame(bar, bg=c(WHITE), highlightthickness=1, highlightbackground=c(EDGE))
         field.pack(side="left")
         self.label(field, "搜索", "small", SOFT).pack(side="left", padx=u(7))
-        search = tk.Entry(field, textvariable=self.search, font=self.fonts["body"], width=15,
+        search = tk.Entry(field, textvariable=self.search, font=self.fonts["body"], width=12,
                           relief="flat", bg=c(WHITE), fg=c(INK), insertbackground=c(BLUE))
         search.pack(side="left", pady=u(5))
         clear = self.label(field, " × ", "body", SOFT, cursor="hand2")
@@ -318,17 +363,17 @@ class Desktop:
         clear.bind("<Button-1>", lambda e: self.search.set(""))
         root.bind("<Control-f>", lambda e: (search.focus_set(), search.selection_range(0, "end")))
         search.bind("<Escape>", lambda e: self.search.set(""))
-        self.search_trace = self.search.trace_add("write", self.search_changed)
+        self.search.trace_add("write", self.search_changed)
         self.groups = ttk.Combobox(bar, state="readonly", textvariable=self.group,
-                                   font=self.fonts["small"], width=14)
-        self.groups.pack(side="left", padx=u(10))
+                                   font=self.fonts["small"], width=12)
+        self.groups.pack(side="left", padx=u(6))
         self.groups.bind("<<ComboboxSelected>>", lambda e: self.select_group(self.groups.current()))
         self.categories = ttk.Combobox(bar, state="readonly", textvariable=self.category,
                                        values=list(CATEGORIES), font=self.fonts["small"], width=13)
         self.categories.pack(side="left", padx=(0, u(8)))
         self.categories.bind("<<ComboboxSelected>>", lambda e: self.filter_changed(False))
         self.check(bar, "三站预检通过", self.passed, lambda: self.filter_changed(True))
-        self.check(bar, "显示地址端口", self.address, self.schedule)
+        self.check(bar, "地址与端口", self.address, self.schedule)
         self.summary = self.label(bar, "", "small", GOOD)
         self.summary.pack(side="right")
         strip = panel(BACK)
@@ -357,33 +402,26 @@ class Desktop:
         self.head.bind("<B1-Motion>", self.header_drag)
         self.head.bind("<ButtonRelease-1>", self.header_release)
         self.head.bind("<Double-Button-1>", self.header_reset)
-        if root.tk.call("tk", "windowingsystem") == "x11":
-            # XWayland presents a primary touch as a pointer drag.
-            self.list_press = self.list_last_tap = None
-            self.body.bind("<Button-1>", self.list_pointer_down)
-            self.body.bind("<Double-Button-1>", lambda e: self.list_pointer_down(e, True))
-            self.body.bind("<B1-Motion>", self.list_pointer_move)
-            self.body.bind("<ButtonRelease-1>", self.list_pointer_up)
-        else:
-            self.body.bind("<Button-1>", self.click)
-            self.body.bind("<Double-Button-1>", self.double_click)
-        self.body.bind("<MouseWheel>", lambda e: self.scroll("scroll", -int(e.delta/120) or
-                       (-1 if e.delta > 0 else 1), "units"))
+        # Tk 将主触点映射为指针时，三端均在释放时提交选择。
+        self.list_press = self.list_last_tap = None
+        self.body.bind("<Button-1>", self.list_pointer_down)
+        self.body.bind("<Double-Button-1>", lambda e: self.list_pointer_down(e, True))
+        self.body.bind("<B1-Motion>", self.list_pointer_move)
+        self.body.bind("<ButtonRelease-1>", self.list_pointer_up)
         self.body.bind("<Control-a>", lambda e: self.select_visible(True))
         self.body.bind("<Return>", lambda e: self.activate())
         self.body.bind("<Button-3>", self.context)
-        self.body.bind("<Button-4>", lambda e: self.scroll("scroll", -1, "units"))
-        self.body.bind("<Button-5>", lambda e: self.scroll("scroll", 1, "units"))
         for target in (self.head, self.body):
-            target.bind("<Shift-MouseWheel>", self.horizontal_wheel)
-            target.bind("<Shift-Button-4>", lambda e: self.hscroll("scroll", -1, "units"))
-            target.bind("<Shift-Button-5>", lambda e: self.hscroll("scroll", 1, "units"))
-            # Some X11 input drivers expose horizontal touchpad scrolling as buttons 6/7.
-            for button, direction in ((6, -1), (7, 1)):
-                try:
-                    target.bind(f"<Button-{button}>", lambda e, d=direction: self.hscroll("scroll", d, "units"))
-                except tk.TclError:
-                    pass
+            target.bind("<MouseWheel>", self.wheel)
+            target.bind("<Shift-MouseWheel>", lambda e: self.wheel(e, horizontal=True))
+            if self.window_system == "x11":
+                for button, delta in ((4, 120), (5, -120)):
+                    target.bind(f"<Button-{button}>", lambda e, d=delta: self.wheel(e, delta=d))
+                    target.bind(f"<Shift-Button-{button}>", lambda e, d=delta: self.wheel(e, True, d))
+                    try:  # 部分 X11 Tk 版本只支持 1–5 号按钮。
+                        target.bind(f"<Button-{button+2}>", lambda e, d=delta: self.wheel(e, True, d))
+                    except tk.TclError:
+                        pass
         self.body.bind("<Left>", lambda e: self.hscroll("scroll", -1, "units"))
         self.body.bind("<Right>", lambda e: self.hscroll("scroll", 1, "units"))
         if self.mac:
@@ -394,6 +432,29 @@ class Desktop:
         self.body.bind("<Escape>", lambda e: self.clear())
         for k, n in (("Prior", -1), ("Next", 1)):
             self.body.bind("<"+k+">", lambda e, d=n: self.scroll("scroll", d, "pages"))
+
+    def resize(self, event):
+        if event.widget is self.root:
+            compact = event.height < self.u(650)
+            if self.compact != compact:
+                self.compact = compact
+                self.show_options()
+
+    def toggle_options(self):
+        self.options_visible = not bool(self.options_panel.winfo_manager())
+        self.show_options()
+
+    def show_options(self):
+        # 小屏默认让出一行给列表，用户主动展开或收起后不再随窗口变化。
+        visible = not self.compact if self.options_visible is None else self.options_visible
+        if visible:
+            self.options_panel.pack(fill="x", pady=(self.u(4), 0))
+        else:
+            self.options_panel.pack_forget()
+        self.settings_btn.configure(text="收起设置" if visible else f"设置 · {len(self.enabled_sites())} 站")
+
+    def enabled_sites(self):
+        return [name for name, value in self.sites.items() if value.get()]
 
     def render_changed(self):
         self.c.render_gemini = self.render.get()
@@ -459,7 +520,7 @@ class Desktop:
                      ("active_id", "linked", "link_status", "switching", "can_undo"))
 
     def connect(self):
-        if self.c.busy or getattr(self.c, "linked", False) or getattr(self.c, "switching", False):
+        if self.busy() or getattr(self.c, "linked", False):
             return
         if not hasattr(self.c, "connect"):
             return
@@ -480,13 +541,16 @@ class Desktop:
                 return
             self.link_acknowledged = True
         # The nested native dialog can dispatch poll events before it returns.
-        if not self.c.busy and not getattr(self.c, "linked", False) and not getattr(self.c, "switching", False):
+        if not self.busy() and not getattr(self.c, "linked", False):
             self.call(self.c.connect)
+
+    def busy(self):
+        return self.c.busy or getattr(self.c, "switching", False) or self.network_request is not None
 
     def targets(self):
         if self.debounce:
             self.visible_ids()
-        if self.c.busy or getattr(self.c, "switching", False):
+        if self.busy():
             return []
         ids = [p.id for p in self.rows if p.id in self.selected]
         return ids if len(ids) == len(self.selected) else []
@@ -503,20 +567,19 @@ class Desktop:
             self.call(self.c.balance, ids, STRATEGIES[self.strategy.get()])
 
     def undo(self):
-        if getattr(self.c, "can_undo", False) and not getattr(self.c, "switching", False) and not self.c.busy:
+        if getattr(self.c, "can_undo", False) and not self.busy():
             self.call(self.c.undo)
 
     def context(self, event):
-        i = event.y//self.rh+self.offset
-        if i >= len(self.rows):
+        self.list_press = self.list_last_tap = None
+        i = self.row_at(event.y)
+        if not 0 <= i < len(self.rows):
             return "break"
         self.current = self.rows[i].id
         if self.current not in self.selected:
             self.selected = {self.current}
             self.anchor = self.current
-        self.update_actions()
-        self.schedule()
-        self.update_detail()
+        self.selection_changed()
         menu = tk.Menu(self.root, tearoff=False, font=self.fonts["small"],
                        bg=self.color(WHITE), fg=self.color(INK))
         menu.add_command(label="设为活动（重载核心）", accelerator="Enter",
@@ -592,9 +655,9 @@ class Desktop:
             self.call(self.c.export, file, ids)
 
     def check_current_network(self):
-        if self.network_request is not None or self.c.busy or getattr(self.c, "switching", False):
+        if self.busy():
             return
-        labels = [key for key, enabled in self.sites.items() if enabled.get()]
+        labels = self.enabled_sites()
         if not labels:
             return
         path, timeout = self.c.path, int(self.timeout.get())
@@ -624,15 +687,15 @@ class Desktop:
         self.root.after(120, finish)
 
     def run(self, mode):
-        if self.network_request is not None:
+        if self.busy():
             return
         ids = self.visible_ids()
         if mode == "all":
             ids = list(self.profile_map)
         elif mode == "selected" or (mode == "failed" and self.selected):
             ids = [k for k in self.profile_map if k in self.selected]
-        sites = [k for k, v in self.sites.items() if v.get()]
-        if ids and sites and not self.c.busy:
+        sites = self.enabled_sites()
+        if ids and sites:
             self.call(self.c.start, ids, sites, int(self.threads.get()), int(self.timeout.get()),
                       self.retry.get(), mode == "failed")
 
@@ -688,7 +751,7 @@ class Desktop:
                         ("节点", "连接节点", "连接本机代理", "SOCKS5"))
                     for site, st in zip(SITES, states))):
                 matching.append(p)
-        self.summary.configure(text=f"三站预检通过  {len(good)} / {len(pool)}")
+        self.summary.configure(text=f"三站通过  {len(good)} / {len(pool)}")
         self.rows = good if passed else matching
         if self.sort_key:
             key = self.sort_key
@@ -714,17 +777,21 @@ class Desktop:
         if reset:
             self.offset = 0
         elif old is not None:
-            self.offset = next((i for i, p in enumerate(self.rows) if p.id == old), self.offset)
+            row = next((i for i, p in enumerate(self.rows) if p.id == old), self.offset)
+            self.top = row * self.rh + self.top % self.rh
         self.status.configure(text=c.status or "就绪  ·  请选择站点和检测范围")
         self.count.configure(text=f"{c.done} / {c.total}" if c.total else f"共 {len(c.profiles)} 个节点")
         self.progress.configure(maximum=max(1, c.total), value=c.done)
+        self.selection_changed()
+
+    def selection_changed(self):
         self.update_actions()
         self.schedule()
         self.update_detail()
 
     def update_actions(self):
-        busy = self.c.busy or getattr(self.c, "switching", False) or self.network_request is not None
-        ready = not busy and any(v.get() for v in self.sites.values())
+        busy = self.busy()
+        ready = not busy and bool(self.enabled_sites())
         self.picked.configure(text=f"检测选中 ({len(self.selected)})")
         self.filtered.configure(text=f"检测筛选 ({len(self.rows)})")
         self.failed.configure(text="重测选中失败项" if self.selected else "重测筛选失败项")
@@ -746,15 +813,10 @@ class Desktop:
         hidden = len(self.selected) - self.visible_selected
         self.review_btn.configure(text=f"已选 {len(self.selected)} 个" + ("  ▾" if self.selected else ""),
                                   state="normal" if self.selected else "disabled")
-        note = ""
-        if hidden:
-            note += f"含筛选外 {hidden} 个"
-        self.activate_btn.configure(state="normal" if not busy and not hidden and
-                                    self.visible_selected == 1 else "disabled")
-        self.balance_btn.configure(state="normal" if not busy and not hidden and
-                                   self.visible_selected >= 2 else "disabled")
-        self.undo_btn.configure(state="normal" if not busy and getattr(self.c, "can_undo", False)
-                                else "disabled")
+        for button, allowed in ((self.activate_btn, not hidden and self.visible_selected == 1),
+                                (self.balance_btn, not hidden and self.visible_selected >= 2),
+                                (self.undo_btn, getattr(self.c, "can_undo", False))):
+            button.configure(state="normal" if allowed and not busy else "disabled")
         self.strategy_box.configure(state="disabled" if busy else "readonly")
         linked = getattr(self.c, "linked", False)
         if linked and self.connect_btn.winfo_manager():
@@ -766,14 +828,14 @@ class Desktop:
                             ("v2rayN 已连接" if linked else "v2rayN 未连接"),
                             fg=self.color(GOOD if linked else SOFT))
         if hidden:
-            note += "  请清空后重选，再切换或均衡"
+            note = f"含筛选外 {hidden} 个，请清空后重选，再切换或均衡"
         elif self.selected:
             names = [p.name or "未命名" for p in self.rows if p.id in self.selected]
-            note += "  " + self.fit("、".join(names[:4]), self.u(225), "small")
+            note = self.fit("、".join(names[:4]), self.u(225), "small")
             note += "…" if len(names) > 4 else ""
         else:
-            note += "表头右边缘拖动调宽、双击复位；下方滚动条或 Shift + 滚轮横移"
-        self.hint.configure(text=note + "   ·   免登录预检，未验证实际对话")
+            note = "拖动表头右边缘调宽，双击复位 · Shift + 滚轮横移"
+        self.hint.configure(text=note + "   ·   仅匿名预检")
 
     @lru_cache(maxsize=8192)
     def fit(self, text, width, key, from_end=False):
@@ -795,29 +857,48 @@ class Desktop:
         if not self.pending:
             self.pending = self.root.after_idle(self.draw)
 
+    @property
+    def offset(self):
+        return self.top // self.rh
+
+    @offset.setter
+    def offset(self, row):
+        self.top = row * self.rh
+
+    def row_at(self, y):
+        return (self.top + y) // self.rh
+
+    def move_view(self, *, top=None, left=None):
+        self.list_last_tap = None
+        if top is not None:
+            self.top = max(0, min(top, len(self.rows)*self.rh - self.body.winfo_height()))
+        if left is not None:
+            self.left = max(0, min(left, self.full - self.body.winfo_width()))
+        self.schedule()
+        return "break"
+
     def scroll(self, action, value, unit=None):
         if action == "moveto":
-            self.offset = round(float(value)*len(self.rows))
-        else:
-            self.offset += int(value)*(max(1, self.page-1) if unit == "pages" else 3)
-        self.offset = max(0, min(self.offset, len(self.rows)-self.page))
-        self.schedule()
+            return self.move_view(top=round(float(value) * len(self.rows) * self.rh))
+        step = max(self.rh, self.body.winfo_height()-self.rh) if unit == "pages" else self.rh
+        return self.move_view(top=self.top + int(value)*step)
 
     def hscroll(self, action, value, unit=None):
-        view = self.body.winfo_width()
         if action == "moveto":
-            left = round(float(value)*self.full)
-        else:
-            step = max(1, view-self.u(36)) if unit == "pages" else self.u(32)
-            left = self.left + int(value)*step
-        self.left = max(0, min(left, self.full-view))
-        self.schedule()
-        return "break"
+            return self.move_view(left=round(float(value) * self.full))
+        step = max(1, self.body.winfo_width()-self.u(36)) if unit == "pages" else self.u(32)
+        return self.move_view(left=self.left + int(value)*step)
 
-    def horizontal_wheel(self, event):
-        if event.delta:
-            return self.hscroll("scroll", -int(event.delta/120) or (-1 if event.delta > 0 else 1), "units")
-        return "break"
+    def wheel(self, event, horizontal=False, delta=None):
+        delta = event.delta if delta is None else delta
+        if not delta:
+            return "break"
+        # Win32/X11 一格 120 对应两行，精细滚轮保留小增量。Aqua 直接报告小步数。
+        unit = self.u(12) if self.mac else self.rh * 2 / 120
+        pixels = max(1, round(abs(delta) * unit)) * (-1 if delta > 0 else 1)
+        if horizontal:
+            return self.move_view(left=self.left + pixels)
+        return self.move_view(top=self.top + pixels)
 
     def box(self, cn, x, y, checked, partial=False):
         d, u = self.u(7), self.u
@@ -839,22 +920,11 @@ class Desktop:
         w, ht = b.winfo_width(), b.winfo_height()
         self.page = max(1, ht//self.rh)
         n = len(self.rows)
-        self.offset = max(0, min(self.offset, n-self.page))
-        self.vbar.set(self.offset/max(1,n), min(1, (self.offset+self.page)/max(1,n)))
-        base = u(968) + (u(234) if self.address.get() else 0)
-        auto_full = max(w, base)
-        extra = auto_full-base
-        widths = [u(38), u(101)+int(extra*.07), u(142)+int(extra*.42),
-                  u(99)+int(extra*.2), u(82)+int(extra*.04), u(62)+int(extra*.04)]
-        keys = [None, "protocol", "name", "group", "delay", "score", *SITES]
-        titles = ["", "类型", "别名", "订阅分组", "原延迟", "通过", *SITES]
-        if self.address.get():
-            keys[3:3], titles[3:3], widths[3:3] = ["server","port"], ["地址","端口"], [u(166),u(68)]
-        site_width, remainder = divmod(auto_full-sum(widths), len(SITES))
-        widths += [site_width + int(i < remainder) for i in range(len(SITES))]
-        widths = [u(self.column_widths[key]) if key in self.column_widths else cw
-                  for key, cw in zip(keys, widths)]
-        self.full = max(w, sum(widths))
+        height = max(1, n*self.rh)
+        self.top = max(0, min(self.top, height-ht))
+        self.vbar.set(self.top/height, min(1, (self.top+ht)/height))
+        layout = columns(w, self.scale, self.address.get(), self.column_widths)
+        self.full = max(w, sum(cw for _, _, cw in layout))
         self.left = max(0, min(self.left, self.full-w))
         if w < self.full:
             self.hbar.grid(row=2, column=0, sticky="ew")
@@ -865,7 +935,7 @@ class Desktop:
         b.delete("all")
         x = -self.left
         self.cols = []
-        for key, title, cw in zip(keys, titles, widths):
+        for key, title, cw in layout:
             self.cols.append((x, cw, key))
             if key is None:
                 self.box(h, x+cw//2, u(16), self.visible_selected > 0, self.visible_selected < n)
@@ -882,11 +952,12 @@ class Desktop:
             self.write(b, w//2, ht//2-u(15), msg, "bold", INK, "center")
             self.write(b, w//2, ht//2+u(15), "请调整搜索或筛选条件" if self.profile_map else
                        "请在左上角选择 v2rayN 安装目录，再重新读取", "small", SOFT, "center")
-        for i, p in enumerate(self.rows[self.offset:self.offset+self.page+1]):
-            y, mid = self.rh*i, self.rh*i+self.rh//2
+        for i, p in enumerate(self.rows[self.offset:self.offset+self.page+2]):
+            y = self.rh*i - self.top % self.rh
+            mid = y + self.rh//2
             checked = p.id in self.selected
             active = p.id == getattr(self.c, "active_id", None)
-            if checked or active or i%2:
+            if checked or active or (i+self.offset)%2:
                 bg = "#d8eaff" if active else PALE if checked else "#f9fbfd"
                 b.create_rectangle(0, y, w, y+self.rh, outline="", fill=self.color(bg))
             if active:
@@ -913,17 +984,21 @@ class Desktop:
                                 item.get("state") == "region" for item in (r.get("checks") or [])[1:]):
                             caption = "接口限区"
                             fg, bg = tone("region")
-                        b.create_rectangle(x+u(6), mid-u(11), x+u(70), mid+u(11),
+                        badge = self.fonts["tag"].measure(caption) + u(12)
+                        b.create_rectangle(x+u(4), mid-u(11), x+u(4)+badge, mid+u(11),
                                            fill=self.color(bg), outline="")
-                        self.write(b, x+u(38), mid, caption, "tag", fg, "center")
+                        self.write(b, x+u(4)+badge//2, mid, caption, "tag", fg, "center")
                         ms = r.get("ms")
-                        if ms is not None:
+                        if isinstance(ms, (int, float)):
+                            available = cw - badge - u(13)
                             value = f"{ms} ms"
+                            if ms >= 1000 and self.fonts["small"].measure(value) > available:
+                                value = f"{ms/1000:.1f} s"
                             region = r.get("region", "")
                             if region:
                                 full = f"{region}  {value}"
-                                value = full if self.fonts["small"].measure(full) <= cw-u(80) else region
-                            value = self.fit(value, cw-u(78), "small")
+                                value = full if self.fonts["small"].measure(full) <= available else region
+                            value = self.fit(value, available, "small")
                             self.write(b, x+cw-u(5), mid, value, "small", SOFT, "e")
                     else:
                         self.write(b, x+u(16), mid, "未检测", "small", "#74889d")
@@ -966,7 +1041,7 @@ class Desktop:
             self.header_drag(event)
             self.column_drag = None
             if self.column_widths.get(key) != initial:
-                self.save_column_widths()
+                self.save_setting("column-widths.json", self.column_widths)
             self.header_motion(event)
         return "break"
 
@@ -975,7 +1050,7 @@ class Desktop:
         if edge:
             self.column_drag = None
             if self.column_widths.pop(edge[0], None) is not None:
-                self.save_column_widths()
+                self.save_setting("column-widths.json", self.column_widths)
                 self.schedule()
             return "break"
         return self.header_click(event)
@@ -1003,61 +1078,55 @@ class Desktop:
     def clear(self):
         self.selected.clear()
         self.anchor = None
-        self.update_actions()
-        self.schedule()
+        self.selection_changed()
 
     def select_visible(self, enabled):
         op = self.selected.update if enabled else self.selected.difference_update
         op(p.id for p in self.rows)
-        self.update_actions()
-        self.schedule()
+        self.selection_changed()
 
     def list_pointer_down(self, event, double=False):
-        self.list_press = (event.x, event.y, event.y_root, self.offset, False, double, event.state)
+        i = self.row_at(event.y)
+        key = self.rows[i].id if 0 <= i < len(self.rows) else None
+        self.list_press = Press(event.x, event.y, event.state, self.top, self.left, key, double)
 
     def list_pointer_move(self, event):
-        if self.list_press is None:
+        press = self.list_press
+        if press is None:
             return
-        x, y, start, offset, dragging, double, state = self.list_press
-        delta = start - event.y_root
-        threshold = max(6, self.u(8))
-        if not dragging and abs(delta) < threshold:
-            return
-        self.list_press = (x, y, start, offset, True, double, state)
-        self.list_last_tap = None
-        step = 0 if abs(delta) < threshold else 1 + (abs(delta)-threshold)//self.rh
-        target = offset + (step if delta >= 0 else -step)
-        target = max(0, min(target, len(self.rows)-self.page))
-        if target != self.offset:
-            self.offset = target
-            self.schedule()
-        return "break"
+        dx, dy = press.x - event.x, press.y - event.y
+        if not press.axis:
+            # 8 个逻辑像素内视为轻点抖动。越过阈值后锁定方向，即使滑回起点也不选行。
+            if max(abs(dx), abs(dy)) < self.u(8):
+                return
+            press.axis = "y" if abs(dy) >= abs(dx) else "x"
+        if press.axis == "y":
+            return self.move_view(top=press.top + dy)
+        return self.move_view(left=press.left + dx)
 
     def list_pointer_up(self, event):
-        if self.list_press is None:
+        press = self.list_press
+        if press is None:
             return
         self.list_pointer_move(event)
-        x, y, _, _, dragging, double, state = self.list_press
         self.list_press = None
-        index = y//self.rh + self.offset
-        if dragging or not (0 <= index < len(self.rows) and
-                            0 <= event.x < self.body.winfo_width() and
-                            0 <= event.y < self.body.winfo_height()):
+        i = self.row_at(press.y)
+        if (press.axis or press.top != self.top or press.left != self.left
+                or not 0 <= event.x < self.body.winfo_width()
+                or not 0 <= event.y < self.body.winfo_height()
+                or not 0 <= i < len(self.rows) or self.rows[i].id != press.key):
             self.list_last_tap = None
-            return "break"
-        event.x, event.y, event.state = x, y, state
-        key = self.rows[index].id
-        if double and key == self.list_last_tap:
+        elif press.double and press.key == self.list_last_tap:
             self.list_last_tap = None
-            self.double_click(event)
+            self.double_click(press)
         else:
-            self.list_last_tap = key
-            self.click(event)
+            self.list_last_tap = press.key
+            self.click(press)
         return "break"
 
     def click(self, event):
-        i = event.y//self.rh + self.offset
-        if i >= len(self.rows):
+        i = self.row_at(event.y)
+        if not 0 <= i < len(self.rows):
             return
         self.body.focus_set()
         k = self.rows[i].id
@@ -1066,18 +1135,16 @@ class Desktop:
             j = next((j for j, p in enumerate(self.rows) if p.id == self.anchor), i)
             self.selected.update(p.id for p in self.rows[min(i,j):max(i,j)+1])
         else:
-            if event.x+self.left < self.u(38) or event.state & (12 if self.mac else 4):
+            if event.x+self.left < self.u(CHECK_WIDTH) or event.state & (12 if self.mac else 4):
                 self.selected.symmetric_difference_update([k])
             else:
                 self.selected = {k}
             self.anchor = k
-        self.update_actions()
-        self.schedule()
-        self.update_detail()
+        self.selection_changed()
 
     def double_click(self, event):
-        i = event.y//self.rh + self.offset
-        if i < len(self.rows) and event.x+self.left >= self.u(38):
+        i = self.row_at(event.y)
+        if 0 <= i < len(self.rows) and event.x+self.left >= self.u(CHECK_WIDTH):
             self.current = self.rows[i].id
             self.details()
 
@@ -1119,15 +1186,7 @@ class Desktop:
         for s in SITES:
             r = self.result(p, s)
             state = r.get("state", "")
-            parts = [s, LABELS.get(state, "未知")]
-            if r.get("phase"):
-                parts.append(str(r["phase"]))
-            if r.get("code"):
-                parts.append(f"HTTP {r['code']}")
-            if r.get("ms") is not None:
-                parts.append(f"{r['ms']} ms")
-            parts.append(r.get("at", ""))
-            lines.append(("\n"+"   ·   ".join(filter(None, parts))+"\n", state or "sub"))
+            lines.append(("\n" + result_heading(s, r) + "\n", state or "sub"))
             if r.get("detail"):
                 lines.append((r["detail"]+"\n", "sub"))
             if r.get("evidence"):
@@ -1136,13 +1195,8 @@ class Desktop:
                 lines.append((f"地区标记  {r['region']}（仅供参考）\n", "sub"))
             for check in r.get("checks") or ():
                 status = check.get("state", "")
-                fields = [str(check.get("label") or "端点"), LABELS.get(status, "未知"),
-                          check.get("phase")]
-                if check.get("code"):
-                    fields.append(f"HTTP {check['code']}")
-                if check.get("ms") is not None:
-                    fields.append(f"{check['ms']} ms")
-                lines.append(("   •  "+"  ·  ".join(filter(None, fields))+"\n", status or "sub"))
+                heading = result_heading(check.get("label") or "端点", check)
+                lines.append(("   •  " + heading + "\n", status or "sub"))
                 if check.get("detail"):
                     lines.append(("       "+str(check["detail"])+"\n", "sub"))
         lines.append(("\n预检通过不代表帐号登录、模型调用或 Git 操作可用。", "sub"))

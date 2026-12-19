@@ -272,9 +272,16 @@ def _fail(message):
 
 class Link:
     """UI-thread state. Filesystem, process inspection and IPC run off the UI thread."""
-    def __init__(self, data_dir):
+    def __init__(self, data_dir, native_dir=None):
         self.data = Path(data_dir).resolve()
-        self.native = self.data.parent / "native" / _EXE
+        self.native = (native_dir or self.data.parent / "native") / _EXE
+        self.companion = None
+        if _WINDOWS and getattr(sys, "frozen", False):
+            payload = Path(__file__).with_name("companion.zip")
+            if payload.is_file():
+                from portable import Companion
+                self.companion = Companion(payload, self.data)
+                self.native = self.companion.exe
         self.linked = self.switching = False
         self.status = "未连接联动版"
         self._root = self._session = self._saved_env = self._proc = None
@@ -314,6 +321,11 @@ class Link:
                 raise _Issue("联动进程已变化，请重新连接。")
             return session, _request(*session, op, expected, ids, mode)
         if op == "connect" and not running:
+            if self.companion:
+                try:
+                    self.companion.prepare()
+                except (OSError, ValueError) as exc:
+                    raise _Issue("无法展开或校验内置联动版，请检查写入权限与组件完整性。") from exc
             _check_install(root, self.native, self._bin)
             if (notice := tun_notice(root)):
                 raise _Issue(notice)

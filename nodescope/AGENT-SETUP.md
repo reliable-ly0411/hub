@@ -6,7 +6,11 @@
 
 > 在这台电脑上按本指南安装 NodeScope 2.0.0-beta.2，保留旧版和现有 v2rayN/TUN。只检查当前网络，不切节点。报告安装目录、软件版本、代理模式和三个站点的匿名检查结果。不要输出订阅链接、节点地址和凭据。
 
-## 安装与识别
+## 本地开发候选
+
+当前工作树为 2.0.0-beta.3，尚未发布。下方公开链接只指向 beta.2。测试本地包请用本批独立的 SHA256SUMS.txt，在新目录解压，保留旧安装和启动器。Windows 单文件版内含联动组件；Linux 可选运行 `python3 install-desktop.py`；macOS 可用 NodeScope.app。无前台许可时只在隔离的虚拟显示环境下运行 UI。离线 `--startup-check` 不读取代理配置或联网，不代表通过逐节点检测。不要为了排障修改 SmartScreen、信任库或 TUN。
+
+## 已发布 beta.2 的安装与识别
 
 1. 识别系统和 CPU（Windows: `$env:PROCESSOR_ARCHITECTURE`；Linux/macOS: `uname -m`）。从 [公开预发布](https://github.com/reliable-ly0411/hub/releases/tag/nodescope-v2.0.0-beta.2) 下载对应的系统包，以及同一发布页附件中的 `SHA256SUMS.txt`（不要用源码目录中的历史校验文件）。下载无需 GitHub 登录，不索要或记录令牌。Windows 用 `Get-FileHash -Algorithm SHA256`；Linux 用 `sha256sum`；macOS 用 `shasum -a 256`。校验不一致则停止。
 2. 解压到当前用户可写的独立版本目录，不覆盖旧版；保留 `native/`。Windows 启动 `NodeScope.exe`。Linux/macOS 在桌面会话中运行 `sh NodeScope.command`，要求 CPython 3.11+、Tk 8.6、SSL 和 SQLite；不绕过 OS 安全提示。Linux 可建用户级桌面入口，启动路径指向新版本；不要修改系统代理或设置开机启动。

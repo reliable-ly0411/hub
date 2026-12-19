@@ -1,7 +1,7 @@
 {
   "project": "NodeScope",
-  "version": "2.0.0-beta.2",
-  "tag": "nodescope-v2.0.0-beta.2",
+  "version": "2.0.0-beta.3",
+  "tag": null,
   "license": "GPL-3.0",
   "source": [
     {
@@ -51,8 +51,22 @@
     "build_instructions": "BUILD.md",
     "patch": "v2rayN.patch",
     "patch_sha256": "6ee95e54ff7a3af2b9e0210324026bb6c378cbb050236c8c4b47f85e281796e6",
-    "native_files_verified": 440,
-    "native_assets_reused_from": "nodescope-v2.0.0-beta.1"
+    "native_assets_reused_from": "nodescope-v2.0.0-beta.2",
+    "pillow": {
+      "windows": "13.0.0",
+      "posix": "10.2.0"
+    },
+    "components_sha256": {
+      "NodeScope-2.0.0-beta.2-Linux-arm64.tar.gz": "bce214ffeda5db30d7a7279e9f520f137996d9b65eb2fba771412c35a8334f82",
+      "NodeScope-2.0.0-beta.2-Linux-x64.tar.gz": "9cb9cfbf70ceecf73242b6edea377f14019dd02e06f5404547d7350422191027",
+      "NodeScope-2.0.0-beta.2-Windows-x64.zip": "073e6ae45a74c8f47cf93465a422e444f4ac7ff01afc6176ee996e9cf04094e8",
+      "NodeScope-2.0.0-beta.2-macOS-arm64.tar.gz": "1eb5e8864997c419e8087355e9accef46d255129999689b2984c3828bd99cc7b",
+      "NodeScope-2.0.0-beta.2-macOS-x64.tar.gz": "16cb13bf405cc001414a76c1a772204789435a0d4933f8dd08a54ed02fa0536b"
+    },
+    "python_standalone_sha256": {
+      "cpython-3.12.16+20261215-x86_64-pc-windows-msvc-install_only.tar.gz": "b5bd28026facbca690b9bd546d98e638a1fa9351298de0896f0d31073c4e7a81",
+      "cpython-3.12.16+20261215-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz": "482ab7e324d42b0701f9ae88a8a86e9591b84a9a89d69e91d760796474609aad"
+    }
   },
   "archive": {
     "excluded": [
@@ -64,8 +78,9 @@
       "logs",
       "temporary build directories"
     ],
-    "standalone_source": "NodeScope-2.0.0-beta.2-source.zip",
-    "digest_file": "SHA256SUMS.txt"
+    "standalone_source": null,
+    "digest_file": "SHA256SUMS.txt",
+    "frontend_source": "NodeScope-2.0.0-beta.3-maintenance-source.zip"
   },
   "beta1_validation": {
     "python": 57,
@@ -81,5 +96,9 @@
     "live_tun_reload": false,
     "linux_runtime": false,
     "macos_runtime": false
-  }
+  },
+  "published": false,
+  "baseline": "85ec5fca224f6ec9d718b91c777110c28cf34065",
+  "runtime_commit": "34b67cb5e3eab5035d92f514bd7953012ef8db52",
+  "validation": "VALIDATION.md"
 }
