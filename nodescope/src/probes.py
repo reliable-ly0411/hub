@@ -12,10 +12,10 @@ import time
 import zlib
 from urllib.parse import parse_qs, urljoin, urlsplit
 
-_HOSTS = {"Gemini": "gemini.google.com", "ChatGPT": "chatgpt.com", "GitHub": "github.com"}
-SITES = tuple(_HOSTS)
+SITE_HOSTS = {"Gemini": "gemini.google.com", "ChatGPT": "chatgpt.com", "GitHub": "github.com"}
+SITES = tuple(SITE_HOSTS)
 _API = "api.openai.com"
-PROBE_HOSTS = (*_HOSTS.values(), _API)
+PROBE_HOSTS = (*SITE_HOSTS.values(), _API)
 _TRACE = "/cdn-cgi/trace"
 _COOKIE = "/compliance/cookie_requirements"
 _AUX = {
@@ -186,7 +186,7 @@ async def _request(port, host, path, progress):
             headers[key.lower()] = value.strip()
         progress.phase = "读取 HTTP 正文"
         body = "" if code in (301, 302, 303, 307, 308, 204, 304) else await _body(
-            reader, headers, gemini_app=host == _HOSTS["Gemini"] and progress.path == "/app")
+            reader, headers, gemini_app=host == SITE_HOSTS["Gemini"] and progress.path == "/app")
         return code, headers, body
     finally:
         # Never wait for a remote close_notify when the time budget has expired.
@@ -274,7 +274,7 @@ def _gemini_redirect(target):
         return "auth", "跳转到 Google 登录服务"
     if host in ("www.google.com", "sorry.google.com") and path in ("/sorry", "/sorry/index"):
         return "challenge", "Google 要求进行异常流量验证"
-    if host != _HOSTS["Gemini"]:
+    if host != SITE_HOSTS["Gemini"]:
         return None
     args = parse_qs(target.query.lower(), max_num_fields=128)
     reasons = [v for key in ("reason", "error", "error_code", "code") for v in args.get(key, ())]
@@ -353,7 +353,7 @@ def _endpoint(site, progress, code, headers, body):
 
 async def _visit(port, site, progress):
     path = progress.path
-    host = _API if path == _COOKIE else _HOSTS[site]
+    host = _API if path == _COOKIE else SITE_HOSTS[site]
     for _ in range(4):
         code, headers, body = await _request(port, host, path, progress)
         progress.phase = "站点响应"
@@ -426,7 +426,7 @@ async def _check(port, site, deadline, cancel, on_port, path):
     try:
         if cancel.is_set():
             state, detail = "cancelled", "已取消"
-        elif site not in _HOSTS or type(port) is not int or not 1 <= port <= 65535:
+        elif site not in SITE_HOSTS or type(port) is not int or not 1 <= port <= 65535:
             state, detail = "unknown", "检测参数无效"
         elif not start < deadline < float("inf"):
             state, detail = "timeout", "检测超时"

@@ -7,10 +7,12 @@ from collections import OrderedDict
 import re
 import threading
 
-HOSTS = {"gemini.google.com": "Gemini", "chatgpt.com": "ChatGPT", "github.com": "GitHub"}
+from probes import SITE_HOSTS
+
+HOSTS = {host: site for site, host in SITE_HOSTS.items()}
 _SID = re.compile(r"\[(\d{1,20})\]")
 _SOURCE = re.compile(r"127\.0\.0\.1:(\d{1,5})\b")
-_SITE = re.compile(r"(?:tcp:|request to |destination |for )((?:gemini\.google\.com|chatgpt\.com|github\.com)):443\b")
+_SITE = re.compile(r"(?:tcp:|request to |destination |for )(" + "|".join(map(re.escape, HOSTS)) + r"):443\b")
 # Ordered from most specific to least specific.
 _RULES = (
     ("certificate", "节点 TLS", "节点证书已过期或尚未生效",

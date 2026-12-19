@@ -15,11 +15,12 @@ def load(path):
 def save(path, value):
     # 同目录替换，避免中途中断留下半个 JSON。Windows 上先关闭文件。
     path.parent.mkdir(parents=True, exist_ok=True)
-    with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
-                            prefix=f".{path.stem}-", delete=False) as stream:
-        temp = Path(stream.name)
-        json.dump(value, stream)
+    stream = NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
+                                prefix=f".{path.stem}-", delete=False)
+    temp = Path(stream.name)
     try:
+        with stream:
+            json.dump(value, stream)
         temp.replace(path)
     finally:
         temp.unlink(missing_ok=True)

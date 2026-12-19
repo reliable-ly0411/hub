@@ -1,16 +1,15 @@
 """Cross-platform NodeScope desktop. All controller calls run on Tk's event thread."""
-import preferences
 import tkinter as tk
 from collections import Counter
 from dataclasses import dataclass
 from tkinter import ttk, filedialog, messagebox, font
 from functools import lru_cache
+from pathlib import Path
 from queue import SimpleQueue, Empty
 from threading import Thread
 
+import preferences
 from current_network import current_network, NetworkCheckError, summary as network_summary
-from pathlib import Path
-
 from probes import SITES
 from table_layout import CHECK_WIDTH, COLUMN_MIN, COLUMN_MAX, columns
 
@@ -48,6 +47,16 @@ CATEGORIES = {
 def delay_text(p):
     delay = getattr(p, "delay", None)
     return "—" if delay is None else ("失败" if delay < 0 else f"{delay} ms")
+
+
+def result_heading(label, record):
+    fields = [label, LABELS.get(record.get("state", ""), "未知"), record.get("phase")]
+    if record.get("code"):
+        fields.append(f"HTTP {record['code']}")
+    if record.get("ms") is not None:
+        fields.append(f"{record['ms']} ms")
+    fields.append(record.get("at"))
+    return "  ·  ".join(str(value) for value in fields if value)
 
 
 def tone(state):
@@ -105,7 +114,8 @@ class Desktop:
         self.pending = self.debounce = None
         self.network_request = None
         self.profile_map = {}
-        self.mac = root.tk.call("tk", "windowingsystem") == "aqua"
+        self.window_system = root.tk.call("tk", "windowingsystem")
+        self.mac = self.window_system == "aqua"
         self.dark = tk.BooleanVar(root, self.preferences.get("dark") is True)
         self.address = tk.BooleanVar(root)
         self.render = tk.BooleanVar(root, getattr(controller, "render_gemini", False))
@@ -262,6 +272,7 @@ class Desktop:
         u, root = self.u, self.root
         c = self.color
         self.frames = []
+
         def panel(color, **kw):
             widget = tk.Frame(root, bg=c(color), **kw)
             self.frames.append(widget)
@@ -336,7 +347,7 @@ class Desktop:
         self.tabs.bind("<Configure>", lambda e: self.draw_tabs())
         self.tabs.bind("<Button-1>", self.use_tab)
         self.tabs.bind("<MouseWheel>", lambda e: self.move_tabs(-1 if e.delta > 0 else 1) if e.delta else None)
-        if root.tk.call("tk", "windowingsystem") == "x11":
+        if self.window_system == "x11":
             for number, delta in ((4, -1), (5, 1)):
                 self.tabs.bind(f"<Button-{number}>", lambda e, d=delta: self.move_tabs(d))
         bar = panel(WHITE, padx=u(7), pady=u(3))
@@ -403,7 +414,7 @@ class Desktop:
         for target in (self.head, self.body):
             target.bind("<MouseWheel>", self.wheel)
             target.bind("<Shift-MouseWheel>", lambda e: self.wheel(e, horizontal=True))
-            if root.tk.call("tk", "windowingsystem") == "x11":
+            if self.window_system == "x11":
                 for button, delta in ((4, 120), (5, -120)):
                     target.bind(f"<Button-{button}>", lambda e, d=delta: self.wheel(e, delta=d))
                     target.bind(f"<Shift-Button-{button}>", lambda e, d=delta: self.wheel(e, True, d))
@@ -568,9 +579,7 @@ class Desktop:
         if self.current not in self.selected:
             self.selected = {self.current}
             self.anchor = self.current
-        self.update_actions()
-        self.schedule()
-        self.update_detail()
+        self.selection_changed()
         menu = tk.Menu(self.root, tearoff=False, font=self.fonts["small"],
                        bg=self.color(WHITE), fg=self.color(INK))
         menu.add_command(label="设为活动（重载核心）", accelerator="Enter",
@@ -773,6 +782,9 @@ class Desktop:
         self.status.configure(text=c.status or "就绪  ·  请选择站点和检测范围")
         self.count.configure(text=f"{c.done} / {c.total}" if c.total else f"共 {len(c.profiles)} 个节点")
         self.progress.configure(maximum=max(1, c.total), value=c.done)
+        self.selection_changed()
+
+    def selection_changed(self):
         self.update_actions()
         self.schedule()
         self.update_detail()
@@ -801,12 +813,10 @@ class Desktop:
         hidden = len(self.selected) - self.visible_selected
         self.review_btn.configure(text=f"已选 {len(self.selected)} 个" + ("  ▾" if self.selected else ""),
                                   state="normal" if self.selected else "disabled")
-        self.activate_btn.configure(state="normal" if not busy and not hidden and
-                                    self.visible_selected == 1 else "disabled")
-        self.balance_btn.configure(state="normal" if not busy and not hidden and
-                                   self.visible_selected >= 2 else "disabled")
-        self.undo_btn.configure(state="normal" if not busy and getattr(self.c, "can_undo", False)
-                                else "disabled")
+        for button, allowed in ((self.activate_btn, not hidden and self.visible_selected == 1),
+                                (self.balance_btn, not hidden and self.visible_selected >= 2),
+                                (self.undo_btn, getattr(self.c, "can_undo", False))):
+            button.configure(state="normal" if allowed and not busy else "disabled")
         self.strategy_box.configure(state="disabled" if busy else "readonly")
         linked = getattr(self.c, "linked", False)
         if linked and self.connect_btn.winfo_manager():
@@ -1068,14 +1078,12 @@ class Desktop:
     def clear(self):
         self.selected.clear()
         self.anchor = None
-        self.update_actions()
-        self.schedule()
+        self.selection_changed()
 
     def select_visible(self, enabled):
         op = self.selected.update if enabled else self.selected.difference_update
         op(p.id for p in self.rows)
-        self.update_actions()
-        self.schedule()
+        self.selection_changed()
 
     def list_pointer_down(self, event, double=False):
         i = self.row_at(event.y)
@@ -1132,9 +1140,7 @@ class Desktop:
             else:
                 self.selected = {k}
             self.anchor = k
-        self.update_actions()
-        self.schedule()
-        self.update_detail()
+        self.selection_changed()
 
     def double_click(self, event):
         i = self.row_at(event.y)
@@ -1180,15 +1186,7 @@ class Desktop:
         for s in SITES:
             r = self.result(p, s)
             state = r.get("state", "")
-            parts = [s, LABELS.get(state, "未知")]
-            if r.get("phase"):
-                parts.append(str(r["phase"]))
-            if r.get("code"):
-                parts.append(f"HTTP {r['code']}")
-            if r.get("ms") is not None:
-                parts.append(f"{r['ms']} ms")
-            parts.append(r.get("at", ""))
-            lines.append(("\n"+"   ·   ".join(filter(None, parts))+"\n", state or "sub"))
+            lines.append(("\n" + result_heading(s, r) + "\n", state or "sub"))
             if r.get("detail"):
                 lines.append((r["detail"]+"\n", "sub"))
             if r.get("evidence"):
@@ -1197,13 +1195,8 @@ class Desktop:
                 lines.append((f"地区标记  {r['region']}（仅供参考）\n", "sub"))
             for check in r.get("checks") or ():
                 status = check.get("state", "")
-                fields = [str(check.get("label") or "端点"), LABELS.get(status, "未知"),
-                          check.get("phase")]
-                if check.get("code"):
-                    fields.append(f"HTTP {check['code']}")
-                if check.get("ms") is not None:
-                    fields.append(f"{check['ms']} ms")
-                lines.append(("   •  "+"  ·  ".join(filter(None, fields))+"\n", status or "sub"))
+                heading = result_heading(check.get("label") or "端点", check)
+                lines.append(("   •  " + heading + "\n", status or "sub"))
                 if check.get("detail"):
                     lines.append(("       "+str(check["detail"])+"\n", "sub"))
         lines.append(("\n预检通过不代表帐号登录、模型调用或 Git 操作可用。", "sub"))

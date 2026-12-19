@@ -130,8 +130,10 @@ def main():
             assert not store.busy and not store._cache_fail
             if "--local-check" in sys.argv:
                 import threading
-                from probes import probe
+                from probes import probe, tls_context
                 from isolation import listeners
+                # 本机 TLS 初始化失败不能算作临时 blackhole 成功拦截。
+                tls_context()
                 flag = threading.Event()
                 with Worker(guard, {"tag": "proxy", "protocol": "blackhole"}, flag) as worker:
                     assert worker.is_owner()

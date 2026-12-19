@@ -10,10 +10,10 @@ import re
 import ssl
 import time
 
-from probes import _tunnel, _Progress, certificate_detail, tls_context, tls_detail, TLSSetupError
+from probes import SITE_HOSTS, _tunnel, _Progress, certificate_detail, tls_context, tls_detail, TLSSetupError
 
-SITES = {"Gemini": "gemini.google.com", "ChatGPT": "chatgpt.com",
-         "GitHub": "api.github.com"}
+# 保持只读 HEAD 的 GitHub API 目标，不写入逐节点结果。
+SITES = {**SITE_HOSTS, "GitHub": "api.github.com"}
 _LOOPBACK = frozenset({"127.0.0.1", "0.0.0.0", "::", "[::]", "localhost"})
 _PORTS = frozenset({"mixed", "socks", "http"})
 _STATUS = re.compile(rb"HTTP/1\.[01] ([1-5][0-9]{2})(?:[ \r\n]|$)")
