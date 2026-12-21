@@ -45,6 +45,62 @@ class PortableTest(unittest.TestCase):
         with self.assertRaises(iso.ProtectionError):
             guard.verify()
 
+    def linux_interfaces(self):
+        # 只替换系统接口枚举和 sysfs，保留实际的分类和 Guard 复查路径。
+        net = self.home / "net"
+        self.enterContext(patch.object(posixhost.sys, "platform", "linux"))
+        self.enterContext(patch.object(posixhost, "Path", return_value=net))
+        self.enterContext(patch.object(posixhost.socket, "if_nametoindex", return_value=8))
+        stats = {}
+        self.enterContext(patch.object(posixhost, "_ps")).return_value.net_if_stats.return_value = stats
+        self.host.adapters.side_effect = posixhost.adapters
+
+        def add(name, flags, kind=1, *, bridge=False, state="up,broadcast,running,multicast"):
+            base = net / name
+            base.mkdir(parents=True)
+            (base / "type").write_text(str(kind))
+            if flags is not None:
+                (base / "tun_flags").write_text(flags)
+            if bridge:
+                (base / "master/bridge").mkdir(parents=True)
+            stats[name] = SimpleNamespace(isup=True, flags=state)
+        return add
+
+    def test_linux_bridged_tap_and_live_tun(self):
+        add = self.linux_interfaces()
+        add("vnet0", "0x5002", bridge=True)
+        add("tap0", "0x0002", bridge=True)
+        self.assertEqual(posixhost.adapters(), {})
+        guard = iso.Guard(self.home)
+        guard.verify()
+        add("custom0", "0x1001", 65534)
+        self.assertEqual(set(posixhost.adapters()), {"custom0"})
+        with self.assertRaisesRegex(iso.ProtectionError, "关闭 TUN"):
+            guard.verify()
+
+    def test_linux_ambiguous_taps_still_block(self):
+        add = self.linux_interfaces()
+        add("vnet0", "0x5002")  # 未接入网桥
+        add("vnet1", "0x5001", bridge=True)
+        add("vnet2", "0x5003", bridge=True)
+        add("vnet3", "unknown", bridge=True)
+        add("vnet4", "0x5002", 65534, bridge=True)
+        add("vnet5", "0x5002", bridge=True, state="up,pointopoint")
+        add("vpn0", "0x5002", bridge=True)
+        add("tap0", None, bridge=True)
+        add("custom0", None, 768)
+        self.assertEqual(set(posixhost.adapters()), {
+            "vnet0", "vnet1", "vnet2", "vnet3", "vnet4", "vnet5", "vpn0", "tap0", "custom0"})
+        with self.assertRaisesRegex(iso.ProtectionError, "关闭 TUN"):
+            iso.Guard(self.home)
+
+    def test_linux_tun_config_still_blocks_with_only_bridged_tap(self):
+        add = self.linux_interfaces()
+        add("vnet0", "0x5002", bridge=True)
+        (self.home / "guiConfigs/guiNConfig.json").write_text('{"TunModeItem":{"EnableTun":true}}')
+        with self.assertRaisesRegex(iso.ProtectionError, "关闭 TUN"):
+            iso.Guard(self.home)
+
     def test_mac(self):
         app = self.home / 'Applications/v2rayN.app'
         os.environ.update(V2RAYN_BIN=str(app), V2RAYN_HOME=str(self.home))
