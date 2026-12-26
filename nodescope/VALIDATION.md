@@ -1,4 +1,24 @@
-# NodeScope 2.0.0-beta.3 预发布验证
+# NodeScope 2.0.0-beta.4 预发布验证
+
+2026-12-26 · Ubuntu x86_64 · 基线 `main@6b1d903` · 程序、构建脚本和版本 `b08b117` · [完整快照](https://github.com/reliable-ly0411/hub/tree/nodescope-v2.0.0-beta.4/nodescope)
+
+本次包含两项兼容性修复，沿用 2.0.0 的联动协议、CLI、配置、结果缓存和 CSV 格式。beta.3 已发布，本轮递增先行编号至 beta.4。校验值见[本版附件清单](https://github.com/reliable-ly0411/hub/releases/download/nodescope-v2.0.0-beta.4/SHA256SUMS.txt)。
+
+| 修复 | 原提交与合并提交 | 验证结果 |
+| --- | --- | --- |
+| Linux 网桥 TAP | `60da686` → `cbe18eb` | 在独立用户、挂载和网络命名空间测试 Linux x64 包。真实内核 TAP 未桥接时拒绝，接入网桥后允许。随后创建自定义名称的 TUN，运行中复查和新建检测均拒绝并提示关闭 TUN。使用模拟客户端及监听信息，无外部探测。 |
+| 节点别名 | `225207d` → `92fe7a3` | Linux x64 包在 96、108、120、125、144、168、192 DPI 下用合成名称验证。相同前缀的不同编号均可区分，略长的名称可完整显示，超长名称仍可在详情中查看。用原符号和编号搜索通过。 |
+
+## 本版测试范围
+
+- Ubuntu 的 Tk 8.6.14 完整测试共 87 项，86 项通过，跳过 Windows 图标句柄测试。Linux x64 随包 Tk 9.0.5 的离线启动检查通过。随包环境无构建依赖 Pillow，额外跳过两个图标生成测试。
+- Windows x64 CPython 3.12.16 在 Proton 11.0 的 Wine 和 Xvfb 中 87 项通过。目录版和中文路径下的单文件版均显示 beta.4 主窗口，正常退出并通过 `--startup-check`。复用 Wine 前缀追加采集图标时单文件窗口曾超时，在全新前缀复测通过。跨进程读取 WM_GETICON 为 0，同进程图标句柄测试通过。两个 EXE 均含 9 层 ICO，实际窗口的 16 和 32 像素图层分别有 256 和 1024 个像素与 ICO 一致。
+- 两个 Windows EXE 的 PE 校验和与独立计算一致，`osslsigncode` 均报告 `No signature found`。未签名，仍可能触发 SmartScreen。TLS 初始化检查不包含对真实站点的证书握手。
+- Linux ARM64 和 macOS 两个架构仅检查归档结构、入口、组件和图标。未在 Win11 故障机、Linux ARM64 或 macOS 实机启动，未验证物理触屏、真实任务栏、Finder 或 Dock。未调整用户代理、虚拟机或宿主 TUN，未执行真实联动、逐节点联网检测或新增 Actions。
+
+下方保留 beta.3 的历史验证和本地修复记录，供排查历史问题时对照。
+
+## 历史记录 · NodeScope 2.0.0-beta.3
 
 2026-12-19 · GPD Ubuntu · 分支 `feature/nodescope-desktop-portable` · 基线 `85ec5fc` · 成品代码 `34b67cb5e3eab5035d92f514bd7953012ef8db52`
 

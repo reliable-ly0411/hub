@@ -1,6 +1,6 @@
-# NodeScope 2.0.0-beta.3 预发布
+# NodeScope 2.0.0-beta.4 预发布
 
-[下载 beta.3](https://github.com/reliable-ly0411/hub/releases/tag/nodescope-v2.0.0-beta.3) · [本轮验证与限制](VALIDATION.md) · [已发布的 beta.2](https://github.com/reliable-ly0411/hub/releases/tag/nodescope-v2.0.0-beta.2) · [使用说明](使用说明.md) · [构建与测试](BUILD.md) · [历史 beta.1 校验值](SHA256SUMS.txt) · [来源与构建环境](source-manifest.json)
+[下载 beta.4](https://github.com/reliable-ly0411/hub/releases/tag/nodescope-v2.0.0-beta.4) · [本轮验证与限制](VALIDATION.md) · [beta.3](https://github.com/reliable-ly0411/hub/releases/tag/nodescope-v2.0.0-beta.3) · [beta.2](https://github.com/reliable-ly0411/hub/releases/tag/nodescope-v2.0.0-beta.2) · [使用说明](使用说明.md) · [构建与测试](BUILD.md) · [历史 beta.1 校验值](SHA256SUMS.txt) · [来源与构建环境](source-manifest.json)
 
 **给 Agent 的两条入口**
 
@@ -9,7 +9,14 @@
 
 NodeScope 配合 v2rayN 7.25.6 使用。它按节点检查 Gemini、ChatGPT 和 GitHub 的匿名响应，显示地区线索、HTTP、连接错误及分项证据。通过预检不能确认登录、订阅、额度或真实对话可用。浏览器复核使用独立的临时目录。
 
-## beta.3 改动
+## beta.4 改动
+
+- 修复 Linux 上将 KVM 普通桥接 TAP 误认为活动 TUN 的问题。只有内核信息确认其为以太网 TAP 并接入 Linux 网桥时才按网桥端口处理。真实 TUN 或无法确认的活动隧道仍会阻止逐节点检测。
+- 修复部分符号让别名提前省略的问题。列表优先用合适的字号显示完整编号，拖动表头仍可调整列宽。X11 字体无法正确显示 🚀 时用 `[火箭]` 标记。搜索、导出和配置中的原名不变。
+
+本版兼容 beta.3 的设置、检测结果和联动协议。升级前保留原目录和 `data`。使用 [访客指南](AGENT-SETUP.md) 核对版本与入口。
+
+## beta.3 历史改动
 
 本轮新增单文件分发、离线启动诊断和界面偏好，继续验证 2.0.0 的联动协议与结果格式。版本从已发布的 beta.2 递进至 beta.3。保留 7.25.6 原生组件、命令行、数据库和列宽格式。对应标签为 `nodescope-v2.0.0-beta.3`。
 
@@ -34,7 +41,7 @@ NodeScope 配合 v2rayN 7.25.6 使用。它按节点检查 Gemini、ChatGPT 和 
 
 ## 仓库与源码包
 
-本目录维护跨平台检测器、测试、使用文档、许可证和针对固定上游的 [补丁](v2rayN.patch)。打包产物放在预发布附件中。[beta.3 独立源码包](https://github.com/reliable-ly0411/hub/releases/download/nodescope-v2.0.0-beta.3/NodeScope-2.0.0-beta.3-source.zip) 包含本目录的维护文件、已应用补丁的上游工程和 GlobalHotKeys。GitHub 自动生成的源码包以标签内容为准，并不包含该附件里的完整联动工程。
+本目录维护跨平台检测器、测试、使用文档、许可证和针对固定上游的 [补丁](v2rayN.patch)。打包产物放在预发布附件中。[beta.4 独立源码包](https://github.com/reliable-ly0411/hub/releases/download/nodescope-v2.0.0-beta.4/NodeScope-2.0.0-beta.4-source.zip) 包含本目录的维护文件、已应用补丁的上游工程和 GlobalHotKeys。GitHub 自动生成的源码包以标签内容为准，并不包含该附件里的完整联动工程。
 
 在对应版本独立源码包内按 BUILD.md 构建。若从本仓库还原，请在本目录以外新建空目录，将本目录内容复制进去，保留源文件换行。将以下两个提交对应的源码放入该副本，再从副本根目录执行 `git apply --check v2rayN.patch` 和 `git apply v2rayN.patch`，随后按 BUILD.md 构建。
 

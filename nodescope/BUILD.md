@@ -1,4 +1,4 @@
-# NodeScope 2.0.0-beta.3 源码和复现说明
+# NodeScope 2.0.0-beta.4 源码和复现说明
 
 本项目按 GPL-3.0 交付，许可文本见 LICENSE。检测前端、桥接和测试为本次新增。compile 目录来自 [2dust/v2rayN](https://github.com/2dust/v2rayN/tree/1883178b5f1e222b6c6db2782e7a3d989b7cc18f/v2rayN)，已包含 GlobalHotKeys 子模块 162d401dfe0140b41d1fa349b9aadb4060e739b1。修改日期为 2026-12-17。保留了上游程序本身的设置和界面。
 
@@ -15,7 +15,7 @@
 
 ```powershell
 py -3.12 -m unittest discover -s tests
-py -3.12 -m pip install PyInstaller==6.22.3 Pillow==13.0.0
+py -3.12 -m pip install PyInstaller==6.22.3 Pillow==13.0.0 psutil==7.2.2
 py -3.12 build_portable.py
 dotnet publish compile/v2rayN/v2rayN.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None "-p:PathMap=$PWD=/_/nodescope" -o dist/native
 Set-Content -LiteralPath dist/native/NodeScope.version -Value 7.25.6 -Encoding ascii
@@ -48,14 +48,16 @@ py -3.12 test_pipe_host.py
 
 beta.2 没有修改原生联动补丁或其上游。四个 Linux/macOS 包更新 Python 前端并保留已校验的 beta.1 同平台原生联动与 psutil 组件；Windows 前端单独使用 PyInstaller 生成。正式校验值以对应预发布附件为准。
 
-## beta.3 增量打包
+## beta.4 增量打包
 
-本轮从 main 的 85ec5fc 开始，代码及构建脚本对应 34b67cb。继续使用 [beta.2 附件](https://github.com/reliable-ly0411/hub/releases/tag/nodescope-v2.0.0-beta.2) 中已核验的原生联动和 POSIX psutil。先核对同页 SHA256SUMS.txt 和本目录 source-manifest.json 中的摘要，解压到新的 components 子目录。勿从运行中的安装目录复制。下文的 win-x64 等占位目录直接包含 native。构建前端不需要重新发布 .NET 或运行 Actions。
+本轮从 main 的 `6b1d903` 开始，两项修复分别合并，代码及版本对应 `b08b117`。使用 [beta.3 附件](https://github.com/reliable-ly0411/hub/releases/tag/nodescope-v2.0.0-beta.3) 中已核验的原生联动和 POSIX psutil。先核对同页 SHA256SUMS.txt 和本目录 source-manifest.json 中的摘要，解压到新的 components 子目录。勿从运行中的安装目录复制。下文的 win-x64 等占位目录直接包含 native。构建前端不需要重新发布 .NET 或运行 Actions。
+
+Linux 从解压后的包根目录读取组件。macOS 的 `native` 和 psutil 位于 `NodeScope.app/Contents/Resources/`，将它们与包根目录的 `ThirdPartyNotices.txt` 一同放到对应架构的 components 目录。Linux x64 的 `runtime/` 作为下方命令的 `components/linux-python-x64`。
 
 Windows 使用 x64 CPython 3.12.16、PyInstaller 6.22.3、Pillow 13.0.0。缺省命令仍只构建目录版前端。要同时生成完整单文件版，执行下列命令。
 
 ```powershell
-py -3.12 -m pip install PyInstaller==6.22.3 Pillow==13.0.0
+py -3.12 -m pip install PyInstaller==6.22.3 Pillow==13.0.0 psutil==7.2.2
 py -3.12 -B build_portable.py --with-portable components/win-x64/native
 ```
 
@@ -72,9 +74,9 @@ python3 -B build_posix.py macos components/osx-x64 dist/osx-x64
 python3 -B build_posix.py macos components/osx-arm64 dist/osx-arm64
 ```
 
-本轮 Linux x64 另带 [python-build-standalone 20261215](https://github.com/astral-sh/python-build-standalone/releases/tag/20261215) 的 x86_64-unknown-linux-gnu 安装树（解压后的 python 目录），便于没有系统 Tk 的 GPD 使用。用同一来源的 Windows x64 CPython 构建 Windows 前端。具体文件和摘要见 source-manifest.json。省略 --runtime 时使用系统 Python。打包为 tar.gz 时保留符号链接和执行权限。Linux 在解压目录执行 `python3 install-desktop.py` 生成用户入口，验证时可指定临时 XDG_DATA_HOME。升级时先核对旧入口的目标与图标，按 [访客排障指南](AGENT-SETUP.md#按症状排障) 处理重复入口。
+本轮 Linux x64 复用已校验 beta.3 目录包内的 `runtime/`，对应 [python-build-standalone 20261215](https://github.com/astral-sh/python-build-standalone/releases/tag/20261215) 的 x86_64-unknown-linux-gnu 安装树（解压后的 python 目录），便于没有系统 Tk 的 GPD 使用。用同一来源的 Windows x64 CPython 构建 Windows 前端。具体文件和摘要见 source-manifest.json。省略 --runtime 时使用系统 Python。打包为 tar.gz 时保留符号链接和执行权限。Linux 在解压目录执行 `python3 install-desktop.py` 生成用户入口，验证时可指定临时 XDG_DATA_HOME。升级时先核对旧入口的目标与图标，按 [访客排障指南](AGENT-SETUP.md#按症状排障) 处理重复入口。
 
-独立源码包以标签的 `nodescope/` 目录为根，加入已验证的 beta.2 独立源码包中未变的 `compile/`。原包摘要见 `source-manifest.json`。`SOURCE-SHA256SUMS` 校验维护文件，单独的 `compile/SOURCE-SHA256SUMS` 从 `compile/` 内执行，校验原生源码。运行包中只附访客指南，开发指南随源码包提供。
+独立源码包以标签的 `nodescope/` 目录为根，加入已验证的 beta.3 独立源码包中未变的 `compile/`。原包摘要见 `source-manifest.json`。`SOURCE-SHA256SUMS` 校验维护文件，单独的 `compile/SOURCE-SHA256SUMS` 从 `compile/` 内执行，校验原生源码。运行包中只附访客指南，开发指南随源码包提供。
 
 ## 启动问题与签名
 

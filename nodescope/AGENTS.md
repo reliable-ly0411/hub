@@ -8,10 +8,10 @@
    ```sh
    git status --short --branch
    git log -6 --oneline -- nodescope
-   git ls-remote origin refs/heads/main 'refs/heads/feature/nodescope-*' 'refs/tags/nodescope-*'
+   git ls-remote origin refs/heads/main 'refs/heads/feature/nodescope-*' 'refs/heads/fix/nodescope-*' 'refs/tags/nodescope-*'
    cat nodescope/VERSION
    ```
-2. 先确定用户要维护的版本。beta.3 从 `main@85ec5fc` 开始，分支为 `feature/nodescope-desktop-portable`，程序代码为 `34b67cb`，发布快照为 `nodescope-v2.0.0-beta.3`。在合并前，单独检出 main 会缺少本轮改动。接续 beta.3 时从已核对的分支或标签另切功能分支，例如 `git switch -c fix/nodescope-startup nodescope-v2.0.0-beta.3`。新任务指定其他基线时以指定基线为准。使用干净的源码检出，不从用户安装目录或旧测试目录开发。
+2. 先核对维护基线。beta.4 从 `main@6b1d903` 开始，按顺序合并桥接 TAP 修复（`60da686` → `cbe18eb`）和别名显示修复（`225207d` → `92fe7a3`）。运行代码及版本对应 `b08b117`，完整快照为 `nodescope-v2.0.0-beta.4`。接续其他版本时按用户指定基线核对。用干净的维护仓库从已核对的提交新建分支，例如 `git switch -c fix/nodescope-startup nodescope-v2.0.0-beta.4`。不从安装目录或旧测试目录开发。
 3. 读 [复现记录](BASELINE.md) 和 [验证记录](VALIDATION.md)，再读相关源码与测试。动手前记录系统、架构、提交或附件摘要、最短复现、预期和实测。无法复现时记录缺的证据。先补能覆盖问题的定向测试，按功能分别提交。核心约束和可替换参数用简短中文说明，参数写清格式、单位、影响和示例。
 
 ## 从现象找到代码
@@ -19,9 +19,9 @@
 | 范围 | 先查这些文件 | 要保留的行为 |
 | --- | --- | --- |
 | 启动、应用图标、单文件 | `src/nodescope.py`、`src/portable.py`、`build_icons.py`、`build_portable.py`、`build_posix.py`、`install-desktop.py` | 启动不依赖网站 TLS 初始化。保留 Windows 目录包和单文件版、Linux 入口与 macOS 应用包。图标源是 `src/nodescope.png` |
-| 主题、表格、输入 | `src/desktop.py`、`src/preferences.py`、`src/table_layout.py` | 暗色立即应用并写入 `data/ui.json`。列宽文件独立，保留拖动、复位和横滚。拖动不能触发行选择或双击 |
+| 主题、表格、输入 | `src/desktop.py`、`src/preferences.py`、`src/table_layout.py` | 暗色立即应用并写入 `data/ui.json`。列宽文件独立，保留拖动、复位和横滚。拖动不能触发行选择或双击。别名字形替换只用于显示，搜索和导出保留原名 |
 | 检测和结果 | `src/` 下的 `control.py`、`checks.py`、`probes.py`、`diagnostics.py`、`profiles.py`、`rendercheck.py` | 保持 `checks_v2`、缓存、CSV、旧配置和已有 CLI 兼容。网站匿名结果不能证明登录、模型额度或真实对话可用 |
-| 网络边界 | `src/current_network.py`、`src/isolation.py`、`src/posixhost.py`、`src/winhost.py` | 「检测当前网络」只用核实的既有回环代理，不回退直连，不写逐节点结果。逐节点检测须核实临时 Xray 隔离。TUN 路由无法确认时保留「关闭 TUN 后再试」 |
+| 网络边界 | `src/current_network.py`、`src/isolation.py`、`src/posixhost.py`、`src/winhost.py` | 「检测当前网络」只用核实的既有回环代理，不回退直连，不写逐节点结果。逐节点检测须核实临时 Xray 隔离。仅确认从属网桥的以太网 TAP 可按桥端口分类。TUN 路由无法确认时保留「关闭 TUN 后再试」 |
 | 联动协议 | `src/link.py`、`v2rayN.patch`、`native-tests/`、`test_pipe_host.py` | 联动固定 v2rayN 7.25.6，保持同用户配对、激活回执与失败回退。上游提交和组件摘要见 [来源清单](source-manifest.json) |
 
 ## 最短验证路径
