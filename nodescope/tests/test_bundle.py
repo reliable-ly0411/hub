@@ -44,9 +44,9 @@ class PackageTest(unittest.TestCase):
             import PIL
         except ImportError:
             self.skipTest("Pillow only needed at build time")
-        resources = mac_bundle(self.dir, "2.0.0-beta.3")
+        resources = mac_bundle(self.dir, "2.0.0-beta.4")
         info = plistlib.loads((resources.parent / "Info.plist").read_bytes())
-        self.assertEqual(info["CFBundleVersion"], "2.0.0b3")
+        self.assertEqual(info["CFBundleVersion"], "2.0.0b4")
         self.assertTrue((resources / info["CFBundleIconFile"]).is_file())
         self.assertTrue((resources.parent / "MacOS" / info["CFBundleExecutable"]).is_file())
 
