@@ -74,6 +74,22 @@ def _mac_routes():
     return result
 
 
+def _linux_tunnel(name):
+    base = Path("/sys/class/net") / name
+    kind = int((base / "type").read_text())
+    flags = base / "tun_flags"
+    if not flags.exists():
+        return name.lower().startswith("tap") or kind in {512, 768, 769, 776, 778, 823, 65534}
+
+    # Linux 的 TUN 和 TAP 都有 tun_flags。按 if_tun.h 取低四位，例如 0x5002 是 IFF_TAP。
+    try:
+        device = int(flags.read_text(), 0) & 0x000F
+    except (OSError, ValueError):
+        return True
+    # 只有以太网 TAP 且确实从属于 Linux 网桥，才按普通二层端口处理。
+    return not (kind == 1 and device == 0x0002 and (base / "master/bridge").is_dir())
+
+
 def adapters():
     """Refuse active tunnels even when their interface name was customized."""
     mac = sys.platform == "darwin"
@@ -89,14 +105,13 @@ def adapters():
             continue
         flags = set(item.flags.split(","))
         tunnel = ("pointopoint" in flags or "point-to-point" in flags
-                  or name.lower().startswith(("tun", "utun", "tap", "wg", "ppp", "vpn", "ipsec", "singbox")))
+                  or name.lower().startswith(("tun", "utun", "wg", "ppp", "vpn", "ipsec", "singbox")))
         if mac:
             if name.startswith("utun") and name not in routed:
                 continue
+            tunnel |= name.lower().startswith("tap")
         else:
-            base = Path("/sys/class/net") / name
-            tunnel |= (base / "tun_flags").exists() or int((base / "type").read_text()) in {
-                512, 768, 769, 776, 778, 823, 65534}
+            tunnel |= _linux_tunnel(name)
         if tunnel:
             out[name] = (socket.if_nametoindex(name), None, "sing-tun/unknown")
     return out
