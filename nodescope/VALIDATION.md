@@ -59,3 +59,11 @@ GPD Ubuntu 的旧 `nodescope-local.desktop` 曾使用 v2rayN 图标。升级后�
 未改用户代理、节点、路由、DNS 或 TUN，未执行真实联动、节点切换、负载均衡、真实 TUN 重载或真实联网检测。未执行依赖真实 v2rayN 的 --self-test --local-check，未重建原生工程。isolation.py、checks.py 和 v2rayN.patch 与基线相同，仍保留无法确认路由时关闭 TUN 后再试的提示。只读「检测当前网络」不产生候选节点的检测结论。
 
 各成品 SHA-256 以同一预发布页的 `SHA256SUMS.txt` 为准。源码目录内同名文件是旧版历史清单。预发布运行包同步了说明文件，程序和原生组件沿用通过上述验证的字节。独立源码包包含对应的 `compile/` 上游工程。
+
+## 2026-12-26 别名显示修复（本地开发验证）
+
+基线 `60da686`，分支 `fix/nodescope-alias-width`。本次仅改桌面显示，沿用当前配置、CSV 格式和检测接口。已发布的 beta.3 包与标签未更改。
+
+- 在 Ubuntu x86_64 的 Xvfb 中分别用 Tk 9.0.5 和 Tk 8.6.14 运行 `python3 -B -m unittest discover -s tests`，各 86 项通过，跳过一项 Windows 图标句柄测试。定向复跑用 `python3 -B -m unittest discover -s tests -p test_desktop.py -k alias`。
+- 对照 [复现记录](BASELINE.md)，Tk 9 的异常火箭字形显示为 `[火箭]`，Tk 8 保留原符号。列表、已选快照和详情均可区分不同编号。用合成数据验证搜索和 CSV 保留原名，特别长的别名在详情中自动换行。
+- 在 96、108、120、125、144、168、192 DPI 下按 308 逻辑像素列宽逐页核对当前样本，无提前省略或跨列。仅在需要时减小字号，极窄列仍保留省略号。应用菜单入口在私有 D-Bus 和 Xvfb 中重启两次，核对列表内容和边界，列宽、主题和检测缓存文件摘要保持不变。未操作前台桌面，未在 Windows 或 macOS 实机复测。

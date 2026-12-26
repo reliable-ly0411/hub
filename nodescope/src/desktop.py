@@ -1,5 +1,6 @@
 """Cross-platform NodeScope desktop. All controller calls run on Tk's event thread."""
 import tkinter as tk
+import unicodedata
 from collections import Counter
 from dataclasses import dataclass
 from tkinter import ttk, filedialog, messagebox, font
@@ -150,7 +151,7 @@ class Desktop:
                       font.nametofont("TkDefaultFont", root=root).actual("family"))
         for key, size, weight in (("title", 21, "bold"), ("body", 14, "normal"),
                                   ("bold", 14, "bold"), ("small", 13, "normal"),
-                                  ("tag", 12, "bold")):
+                                  ("compact", 12, "normal"), ("tag", 12, "bold")):
             self.fonts[key] = font.Font(root, family=family,
                                         size=-u(size), weight=weight)
         self.configure_styles()
@@ -479,7 +480,8 @@ class Desktop:
         listing.pack(side="left", fill="both", expand=True)
         for p in entries:
             status = "（筛选外）" if p.id not in shown else ""
-            listing.insert("end", f"{status}  {p.name or '未命名'}   ·   {p.group}   ·   {p.protocol}")
+            name = self.display_name(p.name or "未命名", "body")
+            listing.insert("end", f"{status}  {name}   ·   {p.group}   ·   {p.protocol}")
 
     def select_group(self, i):
         self.groups.current(i)
@@ -831,11 +833,36 @@ class Desktop:
             note = f"含筛选外 {hidden} 个，请清空后重选，再切换或均衡"
         elif self.selected:
             names = [p.name or "未命名" for p in self.rows if p.id in self.selected]
-            note = self.fit("、".join(names[:4]), self.u(225), "small")
+            note = self.fit(self.display_name("、".join(names[:4]), "small"), self.u(225), "small")
             note += "…" if len(names) > 4 else ""
         else:
             note = "拖动表头右边缘调宽，双击复位 · Shift + 滚轮横移"
         self.hint.configure(text=note + "   ·   仅匿名预检")
+
+    @lru_cache(maxsize=2048)
+    def display_name(self, name, key):
+        # X11 下 Tk 的彩色字体回退可能把单个符号量成零宽或上万像素。
+        # 仅在显示层替换异常字形，保留原名用于搜索、排序和导出。
+        if self.window_system != "x11":
+            return name
+        f = self.fonts[key]
+        replacements = {}
+        for ch in set(name):
+            if unicodedata.category(ch) == "So" and not 0 < f.measure(ch) <= 2 * f.metrics("linespace"):
+                replacements[ord(ch)] = "[火箭]" if ch == "🚀" else f"[U+{ord(ch):X}]"
+        return name.translate(replacements) if replacements else name
+
+    @lru_cache(maxsize=2048)
+    def name_cell(self, name, width, active):
+        # 按字号从大到小找能放下全名的一档。仍放不下时，用原字号省略，详情可看全名。
+        keys = ("bold", "tag") if active else ("body", "small", "compact")
+        name = " ".join(name.split())
+        for key in keys:
+            label = self.display_name(name, key)
+            if self.fonts[key].measure(label) <= width:
+                return label, key
+        key = keys[0]
+        return self.fit(self.display_name(name, key), width, key), key
 
     @lru_cache(maxsize=8192)
     def fit(self, text, width, key, from_end=False):
@@ -1004,15 +1031,20 @@ class Desktop:
                         self.write(b, x+u(16), mid, "未检测", "small", "#74889d")
                 else:
                     raw = str(getattr(p, key, "") or {"name": "未命名节点", "group": "未分组"}.get(key, "—"))
-                    if key == "name" and p.error and p.protocol != "策略组":
-                        raw = "!  " + raw
-                    if key == "group" and not p.group_enabled:
-                        raw = "[停更] " + raw
-                    font_key = "body" if key == "name" else "small"
-                    fg = (BAD if p.error and p.protocol != "策略组" else INK) if key == "name" else SOFT
-                    if active and key == "name":
-                        raw, fg, font_key = "▶ " + raw, BLUE, "bold"
-                    self.write(b, x+u(5), mid, self.fit(raw, cw-u(12), font_key), font_key, fg)
+                    if key == "name":
+                        error = p.error and p.protocol != "策略组"
+                        if error:
+                            raw = "!  " + raw
+                        if active:
+                            raw = "▶ " + raw
+                        value, font_key = self.name_cell(raw, cw-u(12), active)
+                        fg = BLUE if active else BAD if error else INK
+                    else:
+                        if key == "group" and not p.group_enabled:
+                            raw = "[停更] " + raw
+                        value = self.fit(raw, cw-u(12), "small")
+                        font_key, fg = "small", SOFT
+                    self.write(b, x+u(5), mid, value, font_key, fg)
 
     def column_edge(self, pointer):
         return next(((key, cw) for x, cw, key in self.cols
@@ -1176,7 +1208,7 @@ class Desktop:
             self.dialog.destroy()
             return
         t = self.info
-        lines = [((p.name or "未命名节点")+"\n", "title"),
+        lines = [(self.display_name(p.name or "未命名节点", "title")+"\n", "title"),
                  (f"{p.group or '未分组'}   /   {p.protocol}   /   " +
                   ("订阅更新已启用" if p.group_enabled else "订阅停更，仍可检测")+
                   f"   /   v2rayN 原延迟 {delay_text(p)}\n", "sub")]
