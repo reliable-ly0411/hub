@@ -185,6 +185,53 @@ class DesktopTest(unittest.TestCase):
         v.list_pointer_up(event)
         self.assertFalse(v.selected)
 
+    def test_alias_fallback_is_display_only(self):
+        v = self.view
+        v.window_system = "x11"
+        p = self.c.profiles[0]
+        p.name = "🇺🇸美国🚀01 | 高速专线"
+        v.column_widths["name"] = 400
+        v.current, v.selected = p.id, {p.id}
+        # 同一台机器上，正文和详情的彩色字形会分别报告极大宽度和零宽。
+        for key, width in (("body", 15000), ("small", 0), ("title", 0)):
+            f = v.fonts[key]
+            def measure(text, original=f.measure, broken=width):
+                return broken if "🚀" in text else original(text)
+            self.enterContext(patch.object(f, "measure", measure))
+        v.refresh()
+        v.draw()
+        expected = "🇺🇸美国[火箭]01 | 高速专线"
+        self.assertIn(expected, [v.body.itemcget(i, "text") for i in v.body.find_all()
+                                 if v.body.type(i) == "text"])
+        v.details()
+        self.assertEqual(v.info.get("1.0", "1.end"), expected)
+        self.assertIn("01", v.hint.cget("text"))
+        v.search.set("🚀01")
+        v.refresh(True)
+        self.assertEqual(v.rows, [p])
+        self.assertEqual(p.name, "🇺🇸美国🚀01 | 高速专线")
+        self.assertFalse(self.calls)
+
+    def test_alias_preserves_healthy_symbols_and_fits_long_names(self):
+        v = self.view
+        v.window_system = "x11"
+        text = "测试🚀17"
+        with patch.object(v.fonts["body"], "measure", return_value=20):
+            self.assertEqual(v.name_cell(text, 100, False), (text, "body"))
+        name = "测试专线 " * 5 + "17"
+        for key, size in (("body", 14), ("small", 13), ("compact", 12), ("bold", 14), ("tag", 12)):
+            self.enterContext(patch.object(v.fonts[key], "measure", lambda s, w=size: len(s)*w))
+            active = key in ("bold", "tag")
+            self.assertEqual(v.name_cell(name, len(name)*size, active), (name, key))
+        short, key = v.name_cell(name, 120, False)
+        self.assertEqual(key, "body")
+        self.assertTrue(short.endswith("…"))
+        self.assertLessEqual(v.fonts[key].measure(short), 120)
+        v.current = "0"
+        self.c.profiles[0].name = name
+        v.details()
+        self.assertEqual(v.info.get("1.0", "1.end"), name)
+
     def test_resize_reset_and_compact_options(self):
         v = self.view
         v.resize(NS(widget=self.root, height=v.u(560)))
